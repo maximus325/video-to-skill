@@ -1,17 +1,21 @@
 # Verification checklist
 
-Verification reports results. It does not install a skill. Recording
-the report writes `verification.json` and stamps the badge only after
-the user has seen the outcome and approved it:
+Verification reports results. It does not install a skill.
+Published 0.5.0 writes the report as soon as you run:
 
 ```
 vts-extract verify --skill <package-dir> --report <report.json>
+```
+
+That binary has no `--yes` flag. A source build from this checkout
+prints the same outcome and writes nothing until the user approves it:
+
+```
 vts-extract verify --skill <package-dir> --report <report.json> --yes
 ```
 
-The first form is read-only. The second form is the explicit human
-approval. Installation is a separate command and has its own plan and
-approval; a verification record is not permission to install.
+Installation is a separate command and has its own plan and approval
+on every binary; a verification record is not permission to install.
 
 ## Execution
 
@@ -72,13 +76,14 @@ its `check` must be one this build parses. Both fields are optional: a
 sandbox-only step leaves them out, and `verification.json` omits them.
 
 ```
-vts-extract verify --skill <package-dir> --report <report.json> --yes
+vts-extract verify --skill <package-dir> --report <report.json>
 ```
 
-With `--yes`, the tool validates step ids against the package, fills
-each step's `repairs` with the signals its caveats cite, writes the
-report, and stamps a badge into the generated SKILL.md. Without
-`--yes` it prints the same outcome and writes nothing. The badge is: ✅ Verified by execution,
+When the command writes, it validates step ids against the package,
+fills each step's `repairs` with the signals its caveats cite, writes
+the report, and stamps a badge into the generated SKILL.md. On a
+source build from this checkout, add `--yes` before that write. The
+badge is: ✅ Verified by execution,
 🟡 Partially verified, or ⚠ NOT verified — "after N repairs" when
 `attempts` is above 1, and "N passed (M GUI-observed)" when M passes
 cite an observation from a GUI substrate (a `filesystem` observation

@@ -17,9 +17,11 @@ its own.
    execute, how to record, and the human approval before anything is
    written.
 
-Verification only reports. `vts-extract verify` without `--yes` writes
-nothing. `vts-extract install` prints a plan and writes nothing until
-`--yes`. A verification record is not permission to install.
+Published 0.5.0 `verify` writes the report immediately and has no
+`--yes` flag. A source build from this checkout prints the outcome and
+writes nothing until `--yes`. `vts-extract install` prints a plan and
+writes nothing until `--yes` on every binary. A verification record is
+not permission to install.
 
 Context isolation: the verifying sub-agent sees only the generated
 package. It must not see the video, the bundle, the timeline, or the

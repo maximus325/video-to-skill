@@ -43,6 +43,16 @@ fn home_is_unreadable_and_runtime_roots_are_granted() {
     assert!(p.contains(r#"(allow file-read* (subpath "/System"))"#));
     assert!(p.contains(r#"(allow file-read* (subpath "/bin"))"#));
     assert!(!p.contains("(allow file-read* file-read-metadata)"));
+    assert!(!p.contains(r#"(allow file-read* (subpath "/tmp"))"#));
+    assert!(!p.contains(r#"(allow file-read* (subpath "/private/tmp"))"#));
+    let runtime = p.find(r#"(allow file-read* (subpath "/usr"))"#).unwrap();
+    let deny = p
+        .find(r#"(deny file-read* (subpath "/Users/someone"))"#)
+        .unwrap();
+    assert!(
+        runtime < deny,
+        "runtime allows must precede the home denial"
+    );
 }
 
 #[test]

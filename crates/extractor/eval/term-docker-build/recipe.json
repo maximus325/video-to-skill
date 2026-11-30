@@ -129,7 +129,7 @@
     },
     {
       "t": 18.5,
-      "text": "Then the pinned image starts a container from it."
+      "text": "Then docker run hello-world starts a container from it."
     },
     {
       "t": 26.5,

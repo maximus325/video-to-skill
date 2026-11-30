@@ -6,8 +6,8 @@
 //! outside the throwaway workspace. The user's home directory is denied
 //! as a whole — the profile never names individual files inside it — and
 //! only the workspace plus a short list of OS runtime roots are granted
-//! back. SBPL is last-match-wins, so the home denial is written before
-//! the workspace grant.
+//! back. SBPL is last-match-wins: runtime-root allows come first, the
+//! home denial next, and the workspace and temp grants last.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -25,8 +25,6 @@ const RUNTIME_READ_ROOTS: &[&str] = &[
     "/private/var/db/dyld",
     "/Library/Frameworks",
     "/Library/Fonts",
-    "/tmp",
-    "/private/tmp",
 ];
 
 /// Character devices a normal program may read and write.
@@ -72,12 +70,8 @@ pub fn seatbelt_profile(c: &Confinement) -> Result<String> {
     p.push_str("(allow signal (target self))\n");
     p.push_str("(allow sysctl-read)\n(allow mach-lookup)\n(allow ipc-posix-shm)\n\n");
 
-    p.push_str("; metadata walks let dyld resolve runtime roots, then home is closed\n");
+    p.push_str("; metadata walks and OS runtime roots, before the home denial\n");
     p.push_str("(allow file-read-metadata)\n");
-    writeln!(p, "(deny file-read* (subpath {}))", sbpl(c.home)?)?;
-    writeln!(p, "(deny file-write* (subpath {}))", sbpl(c.home)?)?;
-
-    p.push_str("\n; OS runtime roots the dynamic linker and toolchains need\n");
     for root in RUNTIME_READ_ROOTS {
         writeln!(p, "(allow file-read* (subpath {}))", sbpl(Path::new(root))?)?;
     }
@@ -89,7 +83,12 @@ pub fn seatbelt_profile(c: &Confinement) -> Result<String> {
         )?;
     }
 
-    p.push_str("\n; the throwaway workspace and scratch space, granted last\n");
+    p.push_str("\n; home is closed after the runtime allows, so a home under\n");
+    p.push_str("; a runtime root is not reopened by a later broad allow\n");
+    writeln!(p, "(deny file-read* (subpath {}))", sbpl(c.home)?)?;
+    writeln!(p, "(deny file-write* (subpath {}))", sbpl(c.home)?)?;
+
+    p.push_str("\n; the throwaway workspace and its temp dir, granted last\n");
     writeln!(p, "(allow file-read* (subpath {}))", sbpl(c.tmp)?)?;
     writeln!(p, "(allow file-write* (subpath {}))", sbpl(c.tmp)?)?;
     writeln!(p, "(allow file-read* (subpath {}))", sbpl(c.workspace)?)?;

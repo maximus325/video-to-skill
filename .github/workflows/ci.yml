@@ -162,13 +162,52 @@ jobs:
             pkg-config build-essential cmake ninja-build clang libclang-dev \
             python3 python3-pip python3-venv
       - name: Install the pinned Agent Skills validator
-        # compile_validator.rs requires skills-ref==0.1.1 on CI. The wheel
-        # digest was read from PyPI on 2026-11-30.
+        # skills-ref==0.1.1 and the wheels pip resolves for it on Python 3.12.
+        # Digests read from PyPI on 2026-11-30. --no-deps plus the full set
+        # stops an unpinned transitive download.
         run: |
-          python3 -m pip download --dest /tmp/skills-ref 'skills-ref==0.1.1'
-          printf '%s\n' 'd35db5bb8de71ae301daf5ca9cb71f8a555e8c6f83a6d40e46a5bc09f8f461b5  skills_ref-0.1.1-py3-none-any.whl' > /tmp/skills-ref/skills-ref.sha256
-          (cd /tmp/skills-ref && sha256sum -c skills-ref.sha256)
-          python3 -m pip install --break-system-packages /tmp/skills-ref/skills_ref-0.1.1-py3-none-any.whl
+          dest=/tmp/skills-ref
+          mkdir -p "$dest"
+          cat > "$dest/requirements.txt" <<'EOF'
+          skills-ref==0.1.1 \
+              --hash=sha256:d35db5bb8de71ae301daf5ca9cb71f8a555e8c6f83a6d40e46a5bc09f8f461b5
+          click==8.5.1 \
+              --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37
+          strictyaml==1.7.3 \
+              --hash=sha256:fb5c8a4edb43bebb765959e420f9b3978d7f1af88c80606c03fb420888f5d1c7
+          python-dateutil==4.0.0 \
+              --hash=sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c
+          tzdata==2026.6 \
+              --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec
+          EOF
+          python3 -m pip download --dest "$dest" --require-hashes --no-deps -r "$dest/requirements.txt"
+          python3 - "$dest" <<'PY'
+          import pathlib, sys
+          dest = pathlib.Path(sys.argv[1])
+          allowed = {
+              "skills_ref-0.1.1-py3-none-any.whl",
+              "click-8.5.1-py3-none-any.whl",
+              "strictyaml-1.7.3-py3-none-any.whl",
+              "python_dateutil-4.0.0-py3-none-any.whl",
+              "tzdata-2026.6-py2.py3-none-any.whl",
+          }
+          found = {path.name for path in dest.glob("*.whl")}
+          extra = sorted(found - allowed)
+          missing = sorted(allowed - found)
+          if extra or missing:
+              sys.exit(f"wheel set mismatch: extra={extra} missing={missing}")
+          PY
+          (
+            cd "$dest"
+            sha256sum -c <<'EOF'
+          d35db5bb8de71ae301daf5ca9cb71f8a555e8c6f83a6d40e46a5bc09f8f461b5  skills_ref-0.1.1-py3-none-any.whl
+          8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37  click-8.5.1-py3-none-any.whl
+          fb5c8a4edb43bebb765959e420f9b3978d7f1af88c80606c03fb420888f5d1c7  strictyaml-1.7.3-py3-none-any.whl
+          a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c  python_dateutil-4.0.0-py3-none-any.whl
+          0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec  tzdata-2026.6-py2.py3-none-any.whl
+          EOF
+          )
+          python3 -m pip install --break-system-packages --no-index --find-links "$dest" --require-hashes --no-deps -r "$dest/requirements.txt"
           agentskills --version
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0 # master 2026-09-06
