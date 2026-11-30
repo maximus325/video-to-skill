@@ -15,7 +15,8 @@ use std::path::Path;
 use anyhow::{bail, Result};
 
 /// OS locations a process may read so the dynamic linker, frameworks, and
-/// a system toolchain can start. The home directory is not in this list.
+/// a system toolchain can start. The home directory is not in this list,
+/// and neither is the host temp tree: scratch space is `c.tmp` only.
 const RUNTIME_READ_ROOTS: &[&str] = &[
     "/usr",
     "/bin",
@@ -27,6 +28,26 @@ const RUNTIME_READ_ROOTS: &[&str] = &[
     "/Library/Fonts",
 ];
 
+/// Single nodes a process may read, without granting anything underneath.
+///
+/// `/` is the directory inode libsystem reads while a process starts.
+/// A deny-default profile that cannot read that inode aborts the command
+/// with SIGABRT (exit 134) before the program runs. It is not a subpath
+/// grant, so `/Users` and the rest of the disk stay closed.
+///
+/// `/tmp` is a symlink to `/private/tmp`. libsystem reads the symlink
+/// node itself. The directory it points at is not granted here.
+///
+/// `/private/var/select/sh` is the symlink `/bin/sh` reads on macOS 10.15
+/// and later to re-exec the selected shell (usually `/bin/bash`, which
+/// is already covered by `/bin`).
+const RUNTIME_READ_LITERALS: &[&str] = &["/", "/tmp", "/private/var/select/sh"];
+
+/// Nodes a process may stat, without granting the directory contents.
+/// `/private/tmp` is the target of the `/tmp` symlink. The command's own
+/// scratch directory is `c.tmp`, granted later.
+const RUNTIME_STAT_LITERALS: &[&str] = &["/private", "/private/tmp", "/var", "/private/var"];
+
 /// Character devices a normal program may read and write.
 const RUNTIME_DEVICES: &[&str] = &[
     "/dev/null",
@@ -37,6 +58,7 @@ const RUNTIME_DEVICES: &[&str] = &[
     "/dev/stdout",
     "/dev/stderr",
     "/dev/dtracehelper",
+    "/dev/autofs_nowait",
 ];
 
 /// What the sandboxed command may touch.
@@ -74,6 +96,16 @@ pub fn seatbelt_profile(c: &Confinement) -> Result<String> {
     p.push_str("(allow file-read-metadata)\n");
     for root in RUNTIME_READ_ROOTS {
         writeln!(p, "(allow file-read* (subpath {}))", sbpl(Path::new(root))?)?;
+    }
+    for node in RUNTIME_READ_LITERALS {
+        writeln!(p, "(allow file-read* (literal {}))", sbpl(Path::new(node))?)?;
+    }
+    for node in RUNTIME_STAT_LITERALS {
+        writeln!(
+            p,
+            "(allow file-read-metadata (literal {}))",
+            sbpl(Path::new(node))?
+        )?;
     }
     for dev in RUNTIME_DEVICES {
         writeln!(
