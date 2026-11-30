@@ -113,33 +113,21 @@ fn the_network_is_unreachable() {
 }
 
 #[test]
-fn credential_stores_are_unreadable() {
+fn the_home_directory_is_unreadable() {
     if skip() {
         return;
     }
-    // Pick a credential dir that actually exists on this machine, so
-    // the assertion has something real to be denied.
-    let Some(dir) = [".ssh", ".aws", ".claude", ".config/gh"]
-        .iter()
-        .map(|d| home().join(d))
-        .find(|p| p.is_dir())
-    else {
-        eprintln!("no credential store present — skipping");
-        return;
-    };
-    assert!(
-        fs::read_dir(&dir).is_ok(),
-        "precondition: readable outside the sandbox"
-    );
-
-    let ws = Workspace::new("creds");
-    let script = format!("ls {} > /dev/null 2>&1", shell_quote(&dir));
+    let probe = home().join(format!("vts-sandbox-read-probe-{}", std::process::id()));
+    fs::write(&probe, "probe").expect("precondition: a home file is writable outside");
+    let ws = Workspace::new("home-read");
+    let script = format!("cat {} > /dev/null 2>&1", shell_quote(&probe));
     let code = sandbox::run(&ws.0, &sh(&script)).expect("run");
+    let _ = fs::remove_file(&probe);
     assert_ne!(
         code,
         0,
         "the sandbox let a video-derived command read {}",
-        dir.display()
+        probe.display()
     );
 }
 

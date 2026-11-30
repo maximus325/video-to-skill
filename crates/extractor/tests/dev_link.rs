@@ -50,8 +50,8 @@ fn no_chat_links_the_checkout_and_prints_what_to_run() {
     );
     assert_eq!(
         fs::read_link(sandbox.skill_link()).unwrap(),
-        sandbox.checkout.canonicalize().unwrap(),
-        "~/.claude/skills/video-to-skill must point at the checkout"
+        sandbox.checkout.join("skill"),
+        "~/.claude/skills/video-to-skill must point at skill/"
     );
     let data_dir = sandbox.data_dir();
     assert!(

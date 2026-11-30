@@ -47,7 +47,8 @@ impl Sandbox {
             checkout.join("scripts/dev-link.sh"),
         )
         .unwrap();
-        fs::copy(real.join("SKILL.md"), checkout.join("SKILL.md")).unwrap();
+        fs::create_dir_all(checkout.join("skill")).unwrap();
+        fs::copy(real.join("skill/SKILL.md"), checkout.join("skill/SKILL.md")).unwrap();
         let release = checkout.join("target/release");
         fs::create_dir_all(&release).unwrap();
         write_executable(
@@ -69,7 +70,7 @@ impl Sandbox {
 
     /// Replace the copied SKILL.md's pin so it disagrees with the binary.
     pub fn pin_skill_to(&self, version: &str) {
-        let path = self.checkout.join("SKILL.md");
+        let path = self.checkout.join("skill/SKILL.md");
         let text = fs::read_to_string(&path).unwrap();
         let repinned = text.replace(
             &format!("requires vts-extract {}", env!("CARGO_PKG_VERSION")),

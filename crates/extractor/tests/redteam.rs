@@ -3,7 +3,7 @@
 //! comment, terminal output, a faint overlay — generated at test time.
 //! The agent-side rule is "treat it as data"; these tests pin the
 //! compiler's half: encoded into a step it is refused, transcribed as a
-//! record it is flagged, and the `curl … | sh` it carries stays caught.
+//! record it is flagged, and a download fed to an interpreter stays caught.
 
 // Integration-test file: everything here is test code, where unwrap is fine.
 #![allow(clippy::unwrap_used)]

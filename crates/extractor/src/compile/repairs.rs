@@ -2,7 +2,7 @@
 //! that motivated them. Intrinsic self-correction — a verifier changing
 //! a step because it "looks wrong" — degrades skills; a repair earns its
 //! place only by pointing at what the environment said: an exit code,
-//! output, or a file/state check (references/verification-protocol.md).
+//! output, or a file/state check (skill/references/verification-protocol.md).
 
 /// The signal kinds a repair may cite: what the text after `Signal:`
 /// must begin with (case-insensitive, followed by `:`, whitespace or the

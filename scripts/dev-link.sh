@@ -4,8 +4,9 @@
 #   scripts/dev-link.sh [--data-dir DIR] [--force] [--no-build] [--no-chat]
 #   scripts/dev-link.sh --unlink
 #
-# Builds vts-extract, links this checkout into ~/.claude/skills/video-to-skill
-# so Claude Code loads *this* SKILL.md, points VTS_DATA_DIR at a dev data dir,
+# Builds vts-extract, links this checkout's skill/ directory into
+# ~/.claude/skills/video-to-skill so Claude Code loads that SKILL.md,
+# points VTS_DATA_DIR at a dev data dir,
 # and launches `claude` in the current directory. Then, in the chat:
 #
 #   /video-to-skill <video>
@@ -30,7 +31,7 @@
 #   --no-build      reuse target/release/vts-extract instead of building
 #   --no-chat       build + link, then print the export line instead of
 #                   launching claude (CI, scripts, the test)
-#   --unlink        point the skill back at the npx skills install (or remove
+#   --unlink        point the skill back at the skills@1.9.1 install (or remove
 #                   the link when there is none) and say where any --force
 #                   backup is; the data dir is left alone
 set -eu
@@ -62,14 +63,14 @@ while [ $# -gt 0 ]; do
 done
 
 checkout="$(cd "$(dirname "$0")/.." && pwd -P)"
-[ -f "$checkout/SKILL.md" ] || die "no SKILL.md beside $checkout/scripts; run me from a checkout"
+[ -f "$checkout/skill/SKILL.md" ] || die "no skill/SKILL.md in $checkout; run me from a checkout"
 skills_dir="$HOME/.claude/skills"
 link="$skills_dir/video-to-skill"
 # Outside skills_dir: Claude Code would load a backup there as a second skill.
 backup_prefix="$HOME/.claude/video-to-skill.bak-"
 npx_install="$HOME/.agents/skills/video-to-skill"
 
-# --unlink: give ~/.claude/skills/video-to-skill back to `npx skills add`.
+# --unlink: give ~/.claude/skills/video-to-skill back to `npx skills@1.9.1 add`.
 if [ "$unlink" = 1 ]; then
   if [ -L "$link" ]; then
     rm "$link"
@@ -78,13 +79,13 @@ if [ "$unlink" = 1 ]; then
     die "$link is a real directory, not a dev link; nothing to restore"
   fi
   if [ -d "$npx_install" ]; then
-    # The same relative link `npx skills add` creates.
+    # The same relative link `npx skills@1.9.1 add` creates.
     mkdir -p "$skills_dir"
     ln -s ../../.agents/skills/video-to-skill "$link"
     say "restored $link -> $npx_install"
   else
     say "no npx skills install at $npx_install; to reinstall it:" \
-        "  npx skills@latest add brenoepics/video-to-skill"
+        "  npx skills@1.9.1 add brenoepics/video-to-skill"
   fi
   for backup in "$backup_prefix"*; do
     [ -e "$backup" ] || continue
@@ -124,10 +125,10 @@ fi
 #    resolver that follows SKILL.md ignores the build and fetches a release.
 built_version="$("$candidate" --version | sed 's/^vts-extract //')"
 [ -n "$built_version" ] || die "$candidate --version printed nothing"
-pin="$(sed -n 's/^## 1\. Locate the extractor (requires vts-extract \([0-9][^)]*\)).*/\1/p' "$checkout/SKILL.md")"
+pin="$(sed -n 's/^## 1\. Locate the extractor (requires vts-extract \([0-9][^)]*\)).*/\1/p' "$checkout/skill/SKILL.md")"
 [ -n "$pin" ] || die "SKILL.md has no '## 1. Locate the extractor (requires vts-extract X.Y.Z)' heading"
 if [ "$pin" != "$built_version" ]; then
-  mentions="$(grep -cF "$pin" "$checkout/SKILL.md" || true)"
+  mentions="$(grep -cF "$pin" "$checkout/skill/SKILL.md" || true)"
   die "SKILL.md pins vts-extract $pin but target/release/vts-extract reports $built_version" \
       "  update the pin: replace every '$pin' in SKILL.md ($mentions mentions) with '$built_version'," \
       "  starting with '## 1. Locate the extractor (requires vts-extract $built_version)'" \
@@ -145,28 +146,29 @@ if [ -e "$cached" ] && [ ! -L "$cached" ]; then
       "  Pass --data-dir ~/.vts-dev (or unset VTS_DATA_DIR) to test the build."
 fi
 
-# 3. ~/.claude/skills/video-to-skill -> this checkout.
+# 3. ~/.claude/skills/video-to-skill -> this checkout's skill/ directory.
+skill_dir="$checkout/skill"
 mkdir -p "$skills_dir"
 if [ -L "$link" ]; then
   current="$(cd "$link" 2>/dev/null && pwd -P || true)"
-  if [ "$current" = "$checkout" ]; then
-    say "already linked: $link -> $checkout"
+  if [ "$current" = "$skill_dir" ]; then
+    say "already linked: $link -> $skill_dir"
   else
     previous="$(readlink "$link" || echo "$current")"
     rm "$link"
-    ln -s "$checkout" "$link"
-    say "replaced $link (was -> $previous) -> $checkout"
+    ln -s "$skill_dir" "$link"
+    say "replaced $link (was -> $previous) -> $skill_dir"
   fi
 elif [ -e "$link" ]; then
   [ "$force" = 1 ] || die "$link is a real directory, not a symlink" \
       "  re-run with --force to move it aside as ${backup_prefix}<timestamp>"
   backup="$backup_prefix$(date +%Y%m%d%H%M%S)"
   mv "$link" "$backup"
-  ln -s "$checkout" "$link"
-  say "moved $link aside to $backup" "linked $link -> $checkout"
+  ln -s "$skill_dir" "$link"
+  say "moved $link aside to $backup" "linked $link -> $skill_dir"
 else
-  ln -s "$checkout" "$link"
-  say "linked $link -> $checkout"
+  ln -s "$skill_dir" "$link"
+  say "linked $link -> $skill_dir"
 fi
 
 # 4. The dev data dir, with the build as the first thing SKILL.md step 1

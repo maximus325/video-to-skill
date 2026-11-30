@@ -1,7 +1,7 @@
 //! Verification records for generated skill packages.
 //!
 //! The verification itself is performed by a sandboxed sub-agent (see
-//! references/verification-protocol.md); this module owns the typed
+//! skill/references/verification-protocol.md); this module owns the typed
 //! report, validates it against the package, and stamps an honest badge
 //! into the generated SKILL.md.
 
@@ -58,21 +58,69 @@ pub struct StepOutcome {
     pub observations: Vec<CheckReport>,
 }
 
+/// Validate `report` against the package and return the record that would
+/// be written. Reads the package. Does not stamp a badge or write
+/// `verification.json`.
+pub fn preview_verification(
+    skill_dir: &Path,
+    report: &VerificationReport,
+) -> Result<VerificationReport> {
+    Ok(prepare(skill_dir, report)?.0)
+}
+
 /// Validate `report` against the package at `skill_dir`, carry the
 /// repair signals its steps cite into it, write `verification.json`, and
 /// stamp the badge into SKILL.md (replacing any previous badge). Returns
-/// the report as written.
+/// the report as written. Callers must already have an explicit human
+/// approval; [`preview_verification`] is the read-only view.
 pub fn record_verification(
     skill_dir: &Path,
     report: &VerificationReport,
 ) -> Result<VerificationReport> {
+    let (recorded, mut provenance) = prepare(skill_dir, report)?;
+    fs::write(
+        skill_dir.join(VERIFICATION_FILE),
+        serde_json::to_string_pretty(&recorded)?,
+    )?;
+
+    let path = skill_dir.join("SKILL.md");
+    let skill_md = fs::read_to_string(&path).context("package has no SKILL.md")?;
+    let stamped = stamp_badge(&skill_md, &recorded)?;
+    // The frontmatter's machine-readable counterpart of the badge:
+    // passed/total, so a catalogue can rank skills without parsing prose.
+    let passed = recorded
+        .steps
+        .iter()
+        .filter(|s| s.outcome == "pass")
+        .count();
+    let stamped = frontmatter::set_metadata(
+        &stamped,
+        frontmatter::METADATA_VERIFIED_STEPS,
+        &format!("{passed}/{}", provenance.steps.len()),
+    )
+    .context("recompile the package with this version of vts-extract first")?;
+    fs::write(&path, stamped)?;
+
+    record_verdicts(&mut provenance, &recorded);
+    fs::write(
+        skill_dir.join("provenance.json"),
+        serde_json::to_string_pretty(&provenance)?,
+    )?;
+    Ok(recorded)
+}
+
+/// Validate `report` and attach cited repair signals. No writes.
+fn prepare(
+    skill_dir: &Path,
+    report: &VerificationReport,
+) -> Result<(VerificationReport, ProcedureIr)> {
     if report.schema_version != 1 {
         bail!(
             "unsupported report schema_version {}",
             report.schema_version
         );
     }
-    let mut provenance: ProcedureIr = serde_json::from_str(
+    let provenance: ProcedureIr = serde_json::from_str(
         &fs::read_to_string(skill_dir.join("provenance.json"))
             .context("not a generated skill package (missing provenance.json)")?,
     )
@@ -110,41 +158,13 @@ pub fn record_verification(
         bail!(
             "report claims {} repair(s) (attempts: {}) but no step records one — every \
              repair must be a 'Repair N: <change>. Signal: <external signal>' line in the \
-             caveats of the step it changed (see references/verification-protocol.md)",
+             caveats of the step it changed (see skill/references/verification-protocol.md)",
             report.attempts - 1,
             report.attempts
         );
     }
 
-    fs::write(
-        skill_dir.join(VERIFICATION_FILE),
-        serde_json::to_string_pretty(&recorded)?,
-    )?;
-
-    let path = skill_dir.join("SKILL.md");
-    let skill_md = fs::read_to_string(&path).context("package has no SKILL.md")?;
-    let stamped = stamp_badge(&skill_md, &recorded)?;
-    // The frontmatter's machine-readable counterpart of the badge:
-    // passed/total, so a catalogue can rank skills without parsing prose.
-    let passed = recorded
-        .steps
-        .iter()
-        .filter(|s| s.outcome == "pass")
-        .count();
-    let stamped = frontmatter::set_metadata(
-        &stamped,
-        frontmatter::METADATA_VERIFIED_STEPS,
-        &format!("{passed}/{}", provenance.steps.len()),
-    )
-    .context("recompile the package with this version of vts-extract first")?;
-    fs::write(&path, stamped)?;
-
-    record_verdicts(&mut provenance, &recorded);
-    fs::write(
-        skill_dir.join("provenance.json"),
-        serde_json::to_string_pretty(&provenance)?,
-    )?;
-    Ok(recorded)
+    Ok((recorded, provenance))
 }
 
 /// A pass rests on what it cites: every observation it carries held.
@@ -162,7 +182,7 @@ fn refuse_unheld_pass(step: &StepOutcome) -> Result<()> {
         bail!(
             "step '{}': outcome pass cites observation {} ({}), which did not hold — \
              observed: {} — record the step as fail, quoting what was observed (see \
-             references/verification-protocol.md)",
+             skill/references/verification-protocol.md)",
             step.id,
             index + 1,
             observation.check.kind(),

@@ -1,6 +1,8 @@
 //! Bubblewrap (`bwrap`) confinement for Linux — the same policy the
 //! seatbelt profile expresses on macOS: no network, writes confined to
-//! the throwaway workspace, credential stores unreadable.
+//! the throwaway workspace, the home directory replaced by an empty
+//! tmpfs. The child environment is cleared and then rebuilt from a
+//! short allowlist.
 //!
 //! Pure argv construction so the policy is unit-tested without `bwrap`
 //! installed. `bwrap` applies mounts in argv order, so the read-only
@@ -15,8 +17,13 @@ use anyhow::{bail, Result};
 use super::profile::Confinement;
 
 /// Build the `bwrap` argv (excluding the `bwrap` program name itself)
-/// that runs `command` under confinement.
-pub fn bwrap_args(c: &Confinement, command: &[String]) -> Result<Vec<String>> {
+/// that runs `command` under confinement. `env` is the allowlist applied
+/// after `--clearenv`.
+pub fn bwrap_args(
+    c: &Confinement,
+    command: &[String],
+    env: &[(String, String)],
+) -> Result<Vec<String>> {
     if command.is_empty() {
         bail!("no command given to run under the sandbox");
     }
@@ -43,6 +50,7 @@ pub fn bwrap_args(c: &Confinement, command: &[String]) -> Result<Vec<String>> {
         "--unshare-uts",
         "--die-with-parent",
         "--new-session",
+        "--clearenv",
         // everything readable, nothing writable …
         "--ro-bind",
         "/",
@@ -51,7 +59,7 @@ pub fn bwrap_args(c: &Confinement, command: &[String]) -> Result<Vec<String>> {
         "/dev",
         "--proc",
         "/proc",
-        // … the home dir blanked so credential stores simply are not there …
+        // … the home dir blanked so nothing under it is visible …
         "--tmpfs",
         &home,
         // … and the two writable trees restored on top.
@@ -66,6 +74,23 @@ pub fn bwrap_args(c: &Confinement, command: &[String]) -> Result<Vec<String>> {
         "--",
     ];
     let mut args: Vec<String> = flat.into_iter().map(ToOwned::to_owned).collect();
+    let dash = args
+        .iter()
+        .position(|arg| arg == "--")
+        .ok_or_else(|| anyhow::anyhow!("sandbox argv is missing its command separator"))?;
+    let mut injected = Vec::new();
+    for (name, value) in env {
+        if name.is_empty()
+            || name.contains(['\0', '\n', '\r', '='])
+            || value.contains(['\0', '\n', '\r'])
+        {
+            bail!("refusing to forward environment entry {name}");
+        }
+        injected.push("--setenv".to_string());
+        injected.push(name.clone());
+        injected.push(value.clone());
+    }
+    args.splice(dash..dash, injected);
     args.extend(command.iter().cloned());
     Ok(args)
 }
@@ -83,6 +108,7 @@ mod tests {
                 tmp: Path::new("/tmp"),
             },
             &["sh".to_string(), "-c".to_string(), "echo hi".to_string()],
+            &[],
         )
         .unwrap()
     }
@@ -92,8 +118,10 @@ mod tests {
     }
 
     #[test]
-    fn network_is_unshared() {
-        assert!(args().contains(&"--unshare-net".to_string()));
+    fn network_is_unshared_and_the_environment_is_cleared() {
+        let a = args();
+        assert!(a.contains(&"--unshare-net".to_string()));
+        assert!(a.contains(&"--clearenv".to_string()));
     }
 
     #[test]
@@ -141,6 +169,7 @@ mod tests {
                 tmp: Path::new("/tmp"),
             },
             &[],
+            &[],
         )
         .unwrap_err();
         assert!(err.to_string().contains("no command"));
@@ -155,6 +184,7 @@ mod tests {
                 tmp: Path::new("/tmp"),
             },
             &["sh".to_string()],
+            &[],
         )
         .unwrap_err();
         assert!(err

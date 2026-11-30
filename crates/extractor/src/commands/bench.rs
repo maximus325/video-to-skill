@@ -8,7 +8,8 @@ use vts_extract::bench::{self, report, splice::splice, BenchReport, BenchResult}
 /// `--write-docs <repo-root>` the generated markdown is spliced into
 /// `BENCHMARK.md` and `README.md` between their bench markers.
 pub fn run(write_docs: Option<&str>) -> Result<()> {
-    let outcome = bench::run_suite(&mut |line| println!("{line}"))?;
+    let speech = include_str!("../../benches/speech.txt");
+    let outcome = bench::run_suite(speech, &mut |line| println!("{line}"))?;
     print_table(&outcome.report);
     for note in &outcome.skipped {
         println!("! {note}");

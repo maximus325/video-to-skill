@@ -4,8 +4,9 @@
 //! pixels. A protocol document asking an agent to "use a throwaway
 //! workspace" is a convention, not a boundary — this module is the
 //! boundary: the kernel refuses network access, refuses writes outside
-//! the workspace, and refuses reads of credential stores, whatever the
-//! command turns out to be.
+//! the workspace, and refuses reads of the home directory, whatever the
+//! command turns out to be. The child receives a short environment
+//! allowlist, not the parent's variables.
 //!
 //! Confinement is mandatory. When no mechanism is available the run is
 //! refused rather than silently downgraded to an unsandboxed shell.
@@ -108,9 +109,13 @@ pub fn policy_text(workspace: &Path) -> Result<String> {
     match detect() {
         #[cfg(windows)]
         Some(Mechanism::WindowsAppContainer) => windows::policy_text(&workspace),
-        Some(Mechanism::Bubblewrap) => Ok(bubblewrap::bwrap_args(&c, &["<command>".into()])?
-            .join(" ")
-            .replace(" --", "\n  --")),
+        Some(Mechanism::Bubblewrap) => {
+            Ok(
+                bubblewrap::bwrap_args(&c, &["<command>".into()], &child_env())?
+                    .join(" ")
+                    .replace(" --", "\n  --"),
+            )
+        }
         // default to showing the seatbelt policy when nothing is
         // available, so `--print-policy` still explains the intent
         _ => profile::seatbelt_profile(&c),
@@ -141,19 +146,43 @@ fn run_seatbelt(c: &Confinement, command: &[String]) -> Result<i32> {
         .join(format!("vts-sandbox-{}-{seq}.sb", std::process::id()));
     std::fs::write(&path, &text)
         .with_context(|| format!("writing sandbox profile to {}", path.display()))?;
-    let status = Command::new("sandbox-exec")
+    let mut child = Command::new("sandbox-exec");
+    child
         .arg("-f")
         .arg(&path)
         .args(command)
         .current_dir(c.workspace)
-        .status()
-        .context("running sandbox-exec");
+        .env_clear();
+    for (name, value) in child_env() {
+        child.env(name, value);
+    }
+    let status = child.status().context("running sandbox-exec");
     std::fs::remove_file(&path).ok();
     Ok(exit_code(status?))
 }
 
+/// Names a confined process may inherit. Anything else — tokens, cloud
+/// credentials, agent configuration — stays with the parent.
+const CHILD_ENV: &[&str] = &[
+    "PATH", "HOME", "TMPDIR", "TMP", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ",
+];
+
+fn child_env() -> Vec<(String, String)> {
+    let mut kept = Vec::new();
+    for name in CHILD_ENV {
+        let Ok(value) = std::env::var(name) else {
+            continue;
+        };
+        if value.contains('\0') || value.contains('\n') || value.contains('\r') {
+            continue;
+        }
+        kept.push(((*name).to_string(), value));
+    }
+    kept
+}
+
 fn run_bwrap(c: &Confinement, command: &[String]) -> Result<i32> {
-    let args = bubblewrap::bwrap_args(c, command)?;
+    let args = bubblewrap::bwrap_args(c, command, &child_env())?;
     let status = Command::new("bwrap")
         .args(&args)
         .status()

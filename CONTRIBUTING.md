@@ -46,7 +46,7 @@ Then, in the chat:
 Edit, re-run, repeat. The skill's own `vts-extract check --fix` bootstraps
 ffmpeg, yt-dlp and the models into the dev data dir on first use, after
 showing you the list. `scripts/dev-link.sh --unlink` hands the skill back
-to the `npx skills` install.
+to the `npx skills@1.9.1` install.
 
 ### Why the dev data dir
 

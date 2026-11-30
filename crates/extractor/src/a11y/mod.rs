@@ -14,7 +14,7 @@
 //! the sandbox — it executes nothing from the video — and also why it is
 //! not a substitute for the sandbox: performing a tutorial's GUI actions
 //! on the host is still out of scope (see
-//! `references/verification-protocol.md`, "GUI-observed tier").
+//! `skill/references/verification-equivalence.md`, "GUI-observed tier").
 //!
 //! Backends: macOS `AXUIElement` ([`macos`]), Windows UI Automation
 //! ([`windows`]) and Linux AT-SPI ([`atspi`]). Elsewhere only

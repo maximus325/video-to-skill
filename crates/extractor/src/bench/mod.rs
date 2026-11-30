@@ -5,8 +5,8 @@
 //! split into pure functions (`report`, `splice`) so the markdown output
 //! is testable without running any benchmark.
 
-pub mod fixtures;
 pub mod machine;
+pub mod media;
 pub mod report;
 pub mod splice;
 
@@ -89,7 +89,7 @@ pub struct SuiteOutcome {
 
 /// Run the fixed benchmark suite against the real pipeline. `progress`
 /// receives one human-readable line per long-running step.
-pub fn run_suite(progress: &mut dyn FnMut(&str)) -> Result<SuiteOutcome> {
+pub fn run_suite(speech: &str, progress: &mut dyn FnMut(&str)) -> Result<SuiteOutcome> {
     let tools = Toolchain::resolve(&Env::from_system())?;
     let engine = WhisperEngine::from_toolchain(&tools)
         .context("whisper model weights are missing — run `vts-extract check --fix --yes` first")?;
@@ -99,7 +99,7 @@ pub fn run_suite(progress: &mut dyn FnMut(&str)) -> Result<SuiteOutcome> {
     let mut skipped = Vec::new();
     if cfg!(target_os = "macos") {
         progress("asr-45s: generating ~45s speech fixture …");
-        results.push(bench_asr(&tools, &engine, &work, progress)?);
+        results.push(bench_asr(&tools, &engine, &work, speech, progress)?);
     } else {
         skipped
             .push("asr-45s skipped: generating the speech fixture needs macOS `say`".to_string());
@@ -130,9 +130,10 @@ fn bench_asr(
     tools: &Toolchain,
     engine: &WhisperEngine,
     work: &Path,
+    speech: &str,
     progress: &mut dyn FnMut(&str),
 ) -> Result<BenchResult> {
-    let media = fixtures::speech_mp4(tools, work)?;
+    let media = media::speech_mp4(tools, work, speech)?;
     let bundle_dir = work.join("asr-bundle");
     let ingest = bundle::ingest(&media, &bundle_dir, tools)?;
     let media_secs = ingest.manifest.media.duration_secs;
@@ -160,7 +161,7 @@ fn bench_extract(
     work: &Path,
     progress: &mut dyn FnMut(&str),
 ) -> Result<(BenchResult, PathBuf)> {
-    let media = fixtures::testsrc_mp4(tools, work, 120)?;
+    let media = media::testsrc_mp4(tools, work, 120)?;
     let bundle_dir = work.join("extract-bundle");
     let mut stages = Vec::new();
     let total = Instant::now();

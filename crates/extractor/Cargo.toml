@@ -31,6 +31,10 @@ zip = { version = "9.2.1", default-features = false, features = ["deflate-flate2
 name = "vts-extract"
 path = "src/main.rs"
 
+[[bench]]
+name = "fixtures"
+harness = false
+
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.16", features = ["metal"] }
 # Read-only accessibility observation (`vts-extract observe`) and Apple

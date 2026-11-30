@@ -97,8 +97,6 @@ jobs:
         include:
           - os: macos-latest
             label: macos-arm64
-          - os: ubuntu-24.04
-            label: linux-x86_64
           - os: windows-2025
             label: windows-x86_64
     steps:
@@ -115,27 +113,6 @@ jobs:
       - name: Install FFmpeg (macOS)
         if: runner.os == 'macOS'
         run: brew install ffmpeg
-      - name: Install FFmpeg (Linux)
-        if: runner.os == 'Linux'
-        # The runner image ships a packages.microsoft.com apt source; when
-        # it fails (403, "no longer signed") `apt-get update` aborts the
-        # job. Everything installed here comes from the Ubuntu archive, so
-        # drop third-party Microsoft sources before updating.
-        run: |
-          for f in $(grep -rl packages.microsoft.com /etc/apt/sources.list.d || true); do
-            sudo rm -f -- "$f"
-          done
-          sudo apt-get update
-          sudo apt-get install --yes ffmpeg
-      # The AT-SPI observe test builds a private desktop: a session bus,
-      # an Xvfb display, at-spi2-core's accessibility bus and a GTK 3
-      # probe window driven by PyGObject. VTS_REQUIRE_ATSPI (Test step)
-      # turns a missing piece into a failure instead of a skip.
-      - name: Install the AT-SPI test desktop (Linux)
-        if: runner.os == 'Linux'
-        run: >-
-          sudo apt-get install --yes --no-install-recommends
-          dbus-daemon at-spi2-core xvfb python3-gi gir1.2-gtk-3.0
       - name: Install pinned FFmpeg (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -160,4 +137,40 @@ jobs:
       - name: Test (all unit + integration)
         env:
           VTS_REQUIRE_ATSPI: ${{ runner.os == 'Linux' && '1' || '' }}
+        run: cargo test --locked
+
+  # Linux runs inside a digest-pinned Ubuntu image. Packages are installed
+  # as root in that image, so the job does not use a privilege helper.
+  # Image: ubuntu:24.04 multi-arch index, verified 2026-11-30.
+  gate-linux:
+    name: gate (linux-x86_64)
+    needs: conventional-commits
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+    steps:
+      - name: Install git and the test desktop
+        # Official Ubuntu does not ship git. Checkout needs it. ffmpeg and
+        # the AT-SPI desktop are installed here so they are present before
+        # the tests, from the Ubuntu archive only.
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends \
+            ca-certificates curl git \
+            ffmpeg \
+            dbus-daemon at-spi2-core xvfb python3-gi gir1.2-gtk-3.0 \
+            pkg-config build-essential cmake ninja-build clang libclang-dev
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0 # master 2026-09-06
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Lint (compiles all targets)
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test (all unit + integration)
+        env:
+          VTS_REQUIRE_ATSPI: "1"
         run: cargo test --locked

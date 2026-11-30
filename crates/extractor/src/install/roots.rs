@@ -22,8 +22,8 @@ pub struct AgentRoots {
 /// preference: the universal root first, Claude second (see
 /// [`super::plan_install`]).
 pub const AGENT_ROOTS: &[AgentRoots] = &[
-    // The convention the `npx skills` CLI writes to; agents increasingly
-    // read it directly, which is why it is our source of truth.
+    // The `.agents/skills` layout agents read directly, which is why it
+    // is our source of truth.
     AgentRoots {
         agent: super::UNIVERSAL_AGENT,
         dirs: &[".agents/skills"],
