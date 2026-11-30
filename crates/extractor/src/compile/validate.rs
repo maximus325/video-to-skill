@@ -49,7 +49,7 @@ pub(super) fn validate(ir: &ProcedureIr, bundle_dir: &Path, out_dir: &Path) -> R
                 "step '{}': a repair in caveats cites no external signal ('{line}') — write \
                  it as 'Repair N: <change>. Signal: <exit code N | stdout: … | stderr: … | \
                  output diff: … | file: … | state: …>', naming what the environment \
-                 reported, never your own judgement (see references/verification-protocol.md)",
+                 reported, never your own judgement (see skill/references/verification-protocol.md)",
                 step.id
             );
         }

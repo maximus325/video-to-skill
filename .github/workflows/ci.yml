@@ -97,8 +97,6 @@ jobs:
         include:
           - os: macos-latest
             label: macos-arm64
-          - os: ubuntu-24.04
-            label: linux-x86_64
           - os: windows-2025
             label: windows-x86_64
     steps:
@@ -115,27 +113,6 @@ jobs:
       - name: Install FFmpeg (macOS)
         if: runner.os == 'macOS'
         run: brew install ffmpeg
-      - name: Install FFmpeg (Linux)
-        if: runner.os == 'Linux'
-        # The runner image ships a packages.microsoft.com apt source; when
-        # it fails (403, "no longer signed") `apt-get update` aborts the
-        # job. Everything installed here comes from the Ubuntu archive, so
-        # drop third-party Microsoft sources before updating.
-        run: |
-          for f in $(grep -rl packages.microsoft.com /etc/apt/sources.list.d || true); do
-            sudo rm -f -- "$f"
-          done
-          sudo apt-get update
-          sudo apt-get install --yes ffmpeg
-      # The AT-SPI observe test builds a private desktop: a session bus,
-      # an Xvfb display, at-spi2-core's accessibility bus and a GTK 3
-      # probe window driven by PyGObject. VTS_REQUIRE_ATSPI (Test step)
-      # turns a missing piece into a failure instead of a skip.
-      - name: Install the AT-SPI test desktop (Linux)
-        if: runner.os == 'Linux'
-        run: >-
-          sudo apt-get install --yes --no-install-recommends
-          dbus-daemon at-spi2-core xvfb python3-gi gir1.2-gtk-3.0
       - name: Install pinned FFmpeg (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -160,4 +137,89 @@ jobs:
       - name: Test (all unit + integration)
         env:
           VTS_REQUIRE_ATSPI: ${{ runner.os == 'Linux' && '1' || '' }}
+        run: cargo test --locked
+
+  # Linux runs inside a digest-pinned Ubuntu image. Packages are installed
+  # as root in that image, so the job does not use a privilege helper.
+  # Image: ubuntu:24.04 multi-arch index, verified 2026-11-30.
+  gate-linux:
+    name: gate (linux-x86_64)
+    needs: conventional-commits
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+    steps:
+      - name: Install git and the test desktop
+        # Official Ubuntu does not ship git. Checkout needs it. ffmpeg and
+        # the AT-SPI desktop are installed here so they are present before
+        # the tests, from the Ubuntu archive only.
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends \
+            ca-certificates curl git \
+            ffmpeg \
+            dbus-daemon at-spi2-core xvfb python3-gi gir1.2-gtk-3.0 \
+            pkg-config build-essential cmake ninja-build clang libclang-dev \
+            python3 python3-pip python3-venv
+      - name: Install the pinned Agent Skills validator
+        # skills-ref==0.1.1 and the wheels pip resolves for it on Python 3.12.
+        # Digests read from PyPI on 2026-11-30. --no-deps plus the full set
+        # stops an unpinned transitive download.
+        run: |
+          dest=/tmp/skills-ref
+          mkdir -p "$dest"
+          cat > "$dest/requirements.txt" <<'EOF'
+          skills-ref==0.1.1 \
+              --hash=sha256:d35db5bb8de71ae301daf5ca9cb71f8a555e8c6f83a6d40e46a5bc09f8f461b5
+          click==8.5.1 \
+              --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37
+          strictyaml==1.7.3 \
+              --hash=sha256:fb5c8a4edb43bebb765959e420f9b3978d7f1af88c80606c03fb420888f5d1c7
+          python-dateutil==4.0.0 \
+              --hash=sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c
+          tzdata==2026.6 \
+              --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec
+          EOF
+          python3 -m pip download --dest "$dest" --require-hashes --no-deps -r "$dest/requirements.txt"
+          python3 - "$dest" <<'PY'
+          import pathlib, sys
+          dest = pathlib.Path(sys.argv[1])
+          allowed = {
+              "skills_ref-0.1.1-py3-none-any.whl",
+              "click-8.5.1-py3-none-any.whl",
+              "strictyaml-1.7.3-py3-none-any.whl",
+              "python_dateutil-4.0.0-py3-none-any.whl",
+              "tzdata-2026.6-py2.py3-none-any.whl",
+          }
+          found = {path.name for path in dest.glob("*.whl")}
+          extra = sorted(found - allowed)
+          missing = sorted(allowed - found)
+          if extra or missing:
+              sys.exit(f"wheel set mismatch: extra={extra} missing={missing}")
+          PY
+          (
+            cd "$dest"
+            sha256sum -c <<'EOF'
+          d35db5bb8de71ae301daf5ca9cb71f8a555e8c6f83a6d40e46a5bc09f8f461b5  skills_ref-0.1.1-py3-none-any.whl
+          8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37  click-8.5.1-py3-none-any.whl
+          fb5c8a4edb43bebb765959e420f9b3978d7f1af88c80606c03fb420888f5d1c7  strictyaml-1.7.3-py3-none-any.whl
+          a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c  python_dateutil-4.0.0-py3-none-any.whl
+          0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec  tzdata-2026.6-py2.py3-none-any.whl
+          EOF
+          )
+          python3 -m pip install --break-system-packages --no-index --find-links "$dest" --require-hashes --no-deps -r "$dest/requirements.txt"
+          agentskills --version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0 # master 2026-09-06
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Lint (compiles all targets)
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test (all unit + integration)
+        env:
+          VTS_REQUIRE_ATSPI: "1"
         run: cargo test --locked

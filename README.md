@@ -20,15 +20,17 @@ _Teach your AI from any video — turn tutorials into installable, **verified** 
 
 ## Install
 
-Paste this into your AI assistant (Claude Code, Codex, Cursor, Copilot, …):
+The shipped skill is the `skill/` directory (`SKILL.md`, `references/`,
+`LICENSE`, and its own README). Paste this into your AI assistant
+(Claude Code, Codex, Cursor, Copilot, …):
 
 > [!TIP]
-> Install the video-to-skill skill: run `npx skills@latest add brenoepics/video-to-skill`, then follow the installed SKILL.md to set up `vts-extract`.
+> Install the video-to-skill skill: run `npx skills@1.9.1 add brenoepics/video-to-skill`, then follow the installed SKILL.md to set up `vts-extract`.
 
 Or run it yourself:
 
 ```bash
-npx skills@latest add brenoepics/video-to-skill
+npx skills@1.9.1 add brenoepics/video-to-skill
 ```
 
 > [!IMPORTANT]

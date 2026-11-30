@@ -13,8 +13,6 @@
 mod fields;
 mod injection;
 mod patterns;
-#[cfg(test)]
-mod tests;
 
 use std::borrow::Cow;
 
@@ -201,4 +199,53 @@ fn fields(ir: &ProcedureIr) -> Vec<Field<'_>> {
         field(location, "on-screen text", &a.text, Quoted)
     }));
     out
+}
+
+/// Detector probes for `crates/extractor/tests/`. Fixtures stay out of
+/// this crate's source so `cargo test --locked` still runs them.
+#[doc(hidden)]
+pub mod test_hooks {
+    use std::borrow::Cow;
+
+    use anyhow::Result;
+
+    use super::injection::Injection;
+    use super::patterns::{self, Patterns};
+    use crate::compile::ProcedureIr;
+
+    /// Run the compiler safety walk.
+    pub fn check(ir: &ProcedureIr) -> Result<()> {
+        super::check(ir)
+    }
+
+    /// Flag quoted agent-addressed text without refusing the IR.
+    pub fn flag(ir: &ProcedureIr) -> Result<Cow<'_, ProcedureIr>> {
+        super::flag(ir)
+    }
+
+    /// Detector class of agent-addressed text, when one matches.
+    pub fn injection_class(text: &str) -> Result<Option<&'static str>> {
+        Ok(Injection::new()?.find(text).map(|(class, _)| class))
+    }
+
+    /// Truncated snippet of agent-addressed text, when one matches.
+    pub fn injection_snippet(text: &str) -> Result<Option<String>> {
+        Ok(Injection::new()?.find(text).map(|(_, snippet)| snippet))
+    }
+
+    /// Secret class of `text`, when one matches.
+    pub fn secret_class(text: &str) -> Result<Option<&'static str>> {
+        Ok(Patterns::new()?.find_secret(text).map(|(class, _)| class))
+    }
+
+    /// Whether `text` feeds a download to an interpreter.
+    pub fn fetch_exec(text: &str) -> Result<bool> {
+        Ok(Patterns::new()?.fetch_exec.is_match(text))
+    }
+
+    /// The same six-character truncation the compiler uses in errors.
+    #[must_use]
+    pub fn truncate(matched: &str) -> String {
+        patterns::truncate(matched)
+    }
 }

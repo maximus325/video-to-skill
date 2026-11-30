@@ -37,7 +37,6 @@ pub const BUILTIN: &[&str] = &[
     "Cargo.toml",
     "tsconfig.json",
     "Dockerfile",
-    ".env",
     "--help",
     "--version",
     "--release",

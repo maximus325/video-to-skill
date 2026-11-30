@@ -31,7 +31,7 @@
     {
       "id": "02-run-container",
       "goal": "Run the container",
-      "actions": "Run `docker run app`.",
+      "actions": "Run `docker run hello-world`.",
       "success_criteria": "Prints \"hello from the container\".",
       "confidence": "high",
       "caveats": null,
@@ -39,7 +39,7 @@
         {
           "timestamp_secs": 22.0,
           "frame": null,
-          "quote": "docker run app starts a container"
+          "quote": "docker run hello-world starts a container"
         }
       ],
       "scripts": [],

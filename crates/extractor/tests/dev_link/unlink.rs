@@ -21,8 +21,11 @@ fn replaces_an_existing_symlink_such_as_the_npx_install() {
 
     assert!(output.status.success(), "stderr:\n{}", stderr(&output));
     assert_eq!(
-        fs::read_link(sandbox.skill_link()).unwrap(),
-        sandbox.checkout.canonicalize().unwrap()
+        fs::read_link(sandbox.skill_link())
+            .unwrap()
+            .canonicalize()
+            .unwrap(),
+        sandbox.checkout.join("skill").canonicalize().unwrap()
     );
 }
 
@@ -59,8 +62,8 @@ fn refuses_to_clobber_a_real_directory_without_force() {
 
     assert!(forced.status.success(), "stderr:\n{}", stderr(&forced));
     assert_eq!(
-        fs::read_link(&link).unwrap(),
-        sandbox.checkout.canonicalize().unwrap()
+        fs::read_link(&link).unwrap().canonicalize().unwrap(),
+        sandbox.checkout.join("skill").canonicalize().unwrap()
     );
     let backups = |dir: &std::path::Path| -> Vec<std::path::PathBuf> {
         fs::read_dir(dir)
@@ -135,7 +138,7 @@ fn unlink_without_an_npx_install_removes_the_link_and_says_how_to_reinstall() {
         "nothing to restore: the link must be gone"
     );
     assert!(
-        stdout(&output).contains("npx skills"),
+        stdout(&output).contains("npx skills@1.9.1"),
         "must say how to reinstall:\n{}",
         stdout(&output)
     );

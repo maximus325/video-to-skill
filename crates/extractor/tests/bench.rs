@@ -17,7 +17,9 @@ use vts_extract::bench;
 fn suite_measures_the_contracted_benchmarks() {
     let mut progress_lines = Vec::new();
 
-    let outcome = bench::run_suite(&mut |line| progress_lines.push(line.to_string())).unwrap();
+    let speech = "Create a project directory and save a readme.";
+    let outcome =
+        bench::run_suite(speech, &mut |line| progress_lines.push(line.to_string())).unwrap();
 
     let report = &outcome.report;
     assert_eq!(report.schema_version, 1);

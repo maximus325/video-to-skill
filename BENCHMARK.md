@@ -21,7 +21,7 @@ the CPU, and the `vts-extract` version.
 
 ```bash
 # via the skills installer (prebuilt extractor)
-npx skills@latest add brenoepics/video-to-skill
+npx skills@1.9.1 add brenoepics/video-to-skill
 
 # or from a clone
 cargo build --release --locked
@@ -73,7 +73,7 @@ scores the result against hand-written labels. Nothing binary is
 committed: every video is rendered deterministically at eval time from
 `crates/extractor/eval/<id>/recipe.json`, and the labels live beside it
 in `procedure.json` (a valid Procedure IR, see
-`references/ir-format.md`). No licensed external corpus of CLI tutorial
+`skill/references/ir-format.md`). No licensed external corpus of CLI tutorial
 videos could be pinned, so the set is synthetic; the papers in issue
 #34 (VideoGUI, GUI-World, MONDAY, Terminal-Bench 2.0) are calibration
 references only.

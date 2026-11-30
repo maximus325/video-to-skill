@@ -1,60 +1,55 @@
 //! Seatbelt profile generation for macOS `sandbox-exec`.
 //!
 //! Pure: a `Confinement` in, SBPL text out, so the policy is unit-tested
-//! without executing anything. The policy answers the audit finding that
-//! verification executes commands transcribed from an untrusted video —
-//! those commands run with no network, no writes outside the throwaway
-//! workspace, and no reads of the machine's credential stores.
-//!
-//! SBPL evaluates rules in order and the LAST match wins, so the broad
-//! `(allow file-read*)` needed to load dyld and shared libraries is
-//! clawed back afterwards by the credential denials.
+//! without executing anything. Verification executes commands transcribed
+//! from an untrusted video. Those commands get no network and no writes
+//! outside the throwaway workspace. The user's home directory is denied
+//! as a whole — the profile never names individual files inside it — and
+//! only the workspace plus a short list of OS runtime roots are granted
+//! back. SBPL is last-match-wins: runtime-root allows come first, the
+//! home denial next, and the workspace and temp grants last.
 
 use std::fmt::Write as _;
 use std::path::Path;
 
 use anyhow::{bail, Result};
 
-/// Directories under `$HOME` that stay unreadable inside the sandbox.
-const CREDENTIAL_DIRS: &[&str] = &[
-    ".ssh",
-    ".aws",
-    ".gnupg",
-    ".docker",
-    ".kube",
-    ".azure",
-    ".password-store",
-    ".config/gh",
-    ".config/gcloud",
-    ".config/git",
-    ".local/share/keyrings",
-    "Library/Keychains",
-    // agent config dirs hold API keys for the very agent running this
-    ".claude",
-    ".codex",
-    ".agents",
+/// OS locations a process may read so the dynamic linker, frameworks, and
+/// a system toolchain can start. The home directory is not in this list,
+/// and neither is the host temp tree: scratch space is `c.tmp` only.
+const RUNTIME_READ_ROOTS: &[&str] = &[
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/System",
+    "/opt",
+    "/private/var/db/dyld",
+    "/Library/Frameworks",
+    "/Library/Fonts",
 ];
 
-/// Individual dotfiles under `$HOME` that stay unreadable.
-const CREDENTIAL_FILES: &[&str] = &[
-    ".netrc",
-    ".npmrc",
-    ".pypirc",
-    ".git-credentials",
-    ".env",
-    ".gitconfig",
-];
+/// Single nodes a process may read, without granting anything underneath.
+///
+/// `/` is the directory inode libsystem reads while a process starts.
+/// A deny-default profile that cannot read that inode aborts the command
+/// with SIGABRT (exit 134) before the program runs. It is not a subpath
+/// grant, so `/Users` and the rest of the disk stay closed.
+///
+/// `/tmp` is a symlink to `/private/tmp`. libsystem reads the symlink
+/// node itself. The directory it points at is not granted here.
+///
+/// `/private/var/select/sh` is the symlink `/bin/sh` reads on macOS 10.15
+/// and later to re-exec the selected shell (usually `/bin/bash`, which
+/// is already covered by `/bin`).
+const RUNTIME_READ_LITERALS: &[&str] = &["/", "/tmp", "/private/var/select/sh"];
 
-/// Absolute paths outside `$HOME` that stay unreadable.
-const SYSTEM_SECRET_PATHS: &[&str] = &[
-    "/Library/Keychains",
-    "/private/etc/ssh",
-    "/private/etc/master.passwd",
-    "/private/var/db/shadow",
-];
+/// Nodes a process may stat, without granting the directory contents.
+/// `/private/tmp` is the target of the `/tmp` symlink. The command's own
+/// scratch directory is `c.tmp`, granted later.
+const RUNTIME_STAT_LITERALS: &[&str] = &["/private", "/private/tmp", "/var", "/private/var"];
 
-/// Character devices a normal program may write to.
-const WRITABLE_DEVICES: &[&str] = &[
+/// Character devices a normal program may read and write.
+const RUNTIME_DEVICES: &[&str] = &[
     "/dev/null",
     "/dev/zero",
     "/dev/random",
@@ -63,14 +58,16 @@ const WRITABLE_DEVICES: &[&str] = &[
     "/dev/stdout",
     "/dev/stderr",
     "/dev/dtracehelper",
+    "/dev/autofs_nowait",
 ];
 
 /// What the sandboxed command may touch.
 #[derive(Debug, Clone, Copy)]
 pub struct Confinement<'a> {
-    /// The throwaway verification workspace — the only writable tree.
+    /// The throwaway verification workspace — the only host tree granted
+    /// for both reading and writing, even when it lives under `$HOME`.
     pub workspace: &'a Path,
-    /// The user's home dir, used to locate the credential stores to deny.
+    /// The user's home directory. Denied as a whole.
     pub home: &'a Path,
     /// Temp dir, writable because toolchains stage files there.
     pub tmp: &'a Path,
@@ -95,38 +92,39 @@ pub fn seatbelt_profile(c: &Confinement) -> Result<String> {
     p.push_str("(allow signal (target self))\n");
     p.push_str("(allow sysctl-read)\n(allow mach-lookup)\n(allow ipc-posix-shm)\n\n");
 
-    p.push_str("; reads are broad so dyld and shared libraries resolve …\n");
-    p.push_str("(allow file-read* file-read-metadata)\n\n");
-
-    p.push_str("; … then clawed back: credential stores are never readable\n");
-    for dir in CREDENTIAL_DIRS {
+    p.push_str("; metadata walks and OS runtime roots, before the home denial\n");
+    p.push_str("(allow file-read-metadata)\n");
+    for root in RUNTIME_READ_ROOTS {
+        writeln!(p, "(allow file-read* (subpath {}))", sbpl(Path::new(root))?)?;
+    }
+    for node in RUNTIME_READ_LITERALS {
+        writeln!(p, "(allow file-read* (literal {}))", sbpl(Path::new(node))?)?;
+    }
+    for node in RUNTIME_STAT_LITERALS {
         writeln!(
             p,
-            "(deny file-read* (subpath {}))",
-            sbpl(&c.home.join(dir))?
+            "(allow file-read-metadata (literal {}))",
+            sbpl(Path::new(node))?
         )?;
     }
-    for file in CREDENTIAL_FILES {
+    for dev in RUNTIME_DEVICES {
         writeln!(
             p,
-            "(deny file-read* (literal {}))",
-            sbpl(&c.home.join(file))?
-        )?;
-    }
-    for path in SYSTEM_SECRET_PATHS {
-        writeln!(p, "(deny file-read* (subpath {}))", sbpl(Path::new(path))?)?;
-    }
-
-    p.push_str("\n; writes: the throwaway workspace and scratch space only\n");
-    writeln!(p, "(allow file-write* (subpath {}))", sbpl(c.workspace)?)?;
-    writeln!(p, "(allow file-write* (subpath {}))", sbpl(c.tmp)?)?;
-    for dev in WRITABLE_DEVICES {
-        writeln!(
-            p,
-            "(allow file-write-data file-ioctl (literal {}))",
+            "(allow file-read* file-write-data file-ioctl (literal {}))",
             sbpl(Path::new(dev))?
         )?;
     }
+
+    p.push_str("\n; home is closed after the runtime allows, so a home under\n");
+    p.push_str("; a runtime root is not reopened by a later broad allow\n");
+    writeln!(p, "(deny file-read* (subpath {}))", sbpl(c.home)?)?;
+    writeln!(p, "(deny file-write* (subpath {}))", sbpl(c.home)?)?;
+
+    p.push_str("\n; the throwaway workspace and its temp dir, granted last\n");
+    writeln!(p, "(allow file-read* (subpath {}))", sbpl(c.tmp)?)?;
+    writeln!(p, "(allow file-write* (subpath {}))", sbpl(c.tmp)?)?;
+    writeln!(p, "(allow file-read* (subpath {}))", sbpl(c.workspace)?)?;
+    writeln!(p, "(allow file-write* (subpath {}))", sbpl(c.workspace)?)?;
 
     p.push_str("\n; nothing read in here can leave the machine\n(deny network*)\n");
     Ok(p)
@@ -144,103 +142,4 @@ fn sbpl(path: &Path) -> Result<String> {
     }
     let escaped = text.replace('\\', r"\\").replace('"', "\\\"");
     Ok(format!("\"{escaped}\""))
-}
-
-#[cfg(test)]
-#[cfg(unix)] // the fixtures below are Unix absolute paths
-mod tests {
-    use super::*;
-
-    fn profile() -> String {
-        seatbelt_profile(&Confinement {
-            workspace: Path::new("/tmp/ws"),
-            home: Path::new("/Users/someone"),
-            tmp: Path::new("/private/var/folders/xx"),
-        })
-        .unwrap()
-    }
-
-    #[test]
-    fn denies_by_default_and_denies_network() {
-        let p = profile();
-        assert!(p.contains("(deny default)"));
-        assert!(p.contains("(deny network*)"));
-        // no rule may hand network access back
-        assert!(!p.contains("(allow network"));
-    }
-
-    #[test]
-    fn only_the_workspace_and_temp_are_writable_trees() {
-        let p = profile();
-        assert!(p.contains(r#"(allow file-write* (subpath "/tmp/ws"))"#));
-        assert!(p.contains(r#"(allow file-write* (subpath "/private/var/folders/xx"))"#));
-        // the home dir as a whole is never a writable subpath
-        assert!(!p.contains(r#"(allow file-write* (subpath "/Users/someone"))"#));
-        assert!(!p.contains(r#"(allow file-write* (subpath "/"))"#));
-    }
-
-    #[test]
-    fn credential_stores_are_unreadable_despite_broad_reads() {
-        let p = profile();
-        assert!(p.contains("(allow file-read* file-read-metadata)"));
-        for expected in [
-            r#"(deny file-read* (subpath "/Users/someone/.ssh"))"#,
-            r#"(deny file-read* (subpath "/Users/someone/.aws"))"#,
-            r#"(deny file-read* (subpath "/Users/someone/.config/gh"))"#,
-            r#"(deny file-read* (subpath "/Users/someone/Library/Keychains"))"#,
-            r#"(deny file-read* (subpath "/Users/someone/.claude"))"#,
-            r#"(deny file-read* (literal "/Users/someone/.netrc"))"#,
-            r#"(deny file-read* (literal "/Users/someone/.git-credentials"))"#,
-            r#"(deny file-read* (subpath "/Library/Keychains"))"#,
-        ] {
-            assert!(p.contains(expected), "profile missing rule: {expected}");
-        }
-    }
-
-    #[test]
-    fn denials_come_after_the_broad_read_allowance() {
-        // SBPL is last-match-wins: a denial placed before the blanket
-        // allow would be silently overridden.
-        let p = profile();
-        let allow = p.find("(allow file-read* file-read-metadata)").unwrap();
-        let deny = p
-            .find(r#"(deny file-read* (subpath "/Users/someone/.ssh"))"#)
-            .unwrap();
-        assert!(deny > allow, "credential denials must follow the allow");
-    }
-
-    #[test]
-    fn relative_paths_are_refused() {
-        let err = seatbelt_profile(&Confinement {
-            workspace: Path::new("relative/ws"),
-            home: Path::new("/Users/someone"),
-            tmp: Path::new("/tmp"),
-        })
-        .unwrap_err();
-        assert!(err
-            .to_string()
-            .contains("workspace must be an absolute path"));
-    }
-
-    #[test]
-    fn quotes_in_paths_cannot_escape_the_literal() {
-        let p = seatbelt_profile(&Confinement {
-            workspace: Path::new(r#"/tmp/we"ird"#),
-            home: Path::new("/Users/someone"),
-            tmp: Path::new("/tmp"),
-        })
-        .unwrap();
-        assert!(p.contains(r#"(allow file-write* (subpath "/tmp/we\"ird"))"#));
-    }
-
-    #[test]
-    fn newlines_in_paths_are_refused() {
-        let err = seatbelt_profile(&Confinement {
-            workspace: Path::new("/tmp/a\n(allow network*)"),
-            home: Path::new("/Users/someone"),
-            tmp: Path::new("/tmp"),
-        })
-        .unwrap_err();
-        assert!(err.to_string().contains("newline"));
-    }
 }

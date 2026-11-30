@@ -109,7 +109,8 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
-    /// Record a verification report against a generated skill package
+    /// Record a verification report against a generated skill package.
+    /// Prints the outcome and writes nothing unless `--yes` is passed.
     Verify {
         /// Generated skill package directory
         #[arg(long)]
@@ -117,6 +118,9 @@ enum Command {
         /// Path to the verification report JSON
         #[arg(long)]
         report: String,
+        /// Approve the printed outcome and record it
+        #[arg(long)]
+        yes: bool,
     },
     /// Run the reproducible benchmark suite and print a results table
     Bench {
@@ -233,7 +237,7 @@ fn main() -> Result<()> {
             dry_run,
             yes,
         } => commands::install::run(&package, scope, &only, force, dry_run, yes),
-        Command::Verify { skill, report } => commands::verify::run(&skill, &report),
+        Command::Verify { skill, report, yes } => commands::verify::run(&skill, &report, yes),
         Command::Merge {
             skill,
             ir,

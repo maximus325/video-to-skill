@@ -139,11 +139,11 @@ impl TranscriptionEngine for WhisperEngine {
         params.set_token_timestamps(true);
         params.set_entropy_thold(ENTROPY_THOLD);
         params.set_n_max_text_ctx(MAX_TEXT_CTX);
-        // The decoder reads the prompt as transcript so far, and takes
-        // the media's name as a cue for spelling and subject.
+        // Vocabulary bias for the decoder: prior-transcript tokens, not an
+        // instruction to a language model.
         let glossary = prompt::glossary(hints.title.as_deref(), &[]);
         if let Some(glossary) = &glossary {
-            params.set_initial_prompt(glossary);
+            params.set_initial_prompt(glossary.as_decoder_bias());
         }
         params.set_print_progress(false);
         params.set_print_realtime(false);

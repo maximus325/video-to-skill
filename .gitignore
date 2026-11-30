@@ -9,7 +9,7 @@ extraction/
 *.webm
 *.mov
 
-# Node (npx skills cache artifacts)
+# Node cache artifacts
 node_modules/
 
 # OS

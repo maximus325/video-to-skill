@@ -20,6 +20,8 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::a11y::check::Check;
 pub use graph::{TaskGraph, Transition};
+#[doc(hidden)]
+pub use safety::test_hooks as safety_test_hooks;
 
 /// The current Procedure IR schema. v1 IRs still compile (see
 /// [`deprecation_note`]); packages are always written at this version.
@@ -221,7 +223,7 @@ pub fn deprecation_note(ir: &ProcedureIr) -> Option<String> {
             "note: Procedure IR schema v{} is deprecated — it still compiles, and the package \
              is written as v{SCHEMA_VERSION}, but v2 adds per-step preconditions, \
              parameters, postcondition, checks, failure_notes and usage_count (see \
-             references/ir-format.md)",
+             skill/references/ir-format.md)",
             ir.schema_version
         )
     })
@@ -235,7 +237,7 @@ pub fn deprecation_note(ir: &ProcedureIr) -> Option<String> {
 pub fn load_ir(path: &Path, bundle_dir: &Path) -> Result<ProcedureIr> {
     let raw = fs::read_to_string(path).with_context(|| {
         format!(
-            "no Procedure IR at {} — write it first (see references/ir-format.md)",
+            "no Procedure IR at {} — write it first (see skill/references/ir-format.md)",
             path.display()
         )
     })?;

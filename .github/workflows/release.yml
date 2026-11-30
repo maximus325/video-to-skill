@@ -72,10 +72,6 @@ jobs:
             target: x86_64-apple-darwin
             label: macos-x86_64
             archive: vts-extract-macos-x86_64.tar.gz
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            label: linux-x86_64
-            archive: vts-extract-linux-x86_64.tar.gz
           - os: windows-2025
             target: x86_64-pc-windows-msvc
             label: windows-x86_64
@@ -97,18 +93,6 @@ jobs:
       - name: Install FFmpeg (macOS)
         if: runner.os == 'macOS'
         run: brew install ffmpeg
-      - name: Install FFmpeg (Linux)
-        if: runner.os == 'Linux'
-        # The runner image ships a packages.microsoft.com apt source; when
-        # it fails (403, "no longer signed") `apt-get update` aborts the
-        # job. Everything installed here comes from the Ubuntu archive, so
-        # drop third-party Microsoft sources before updating.
-        run: |
-          for f in $(grep -rl packages.microsoft.com /etc/apt/sources.list.d || true); do
-            sudo rm -f -- "$f"
-          done
-          sudo apt-get update
-          sudo apt-get install --yes ffmpeg
       - name: Install pinned FFmpeg (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -207,10 +191,69 @@ jobs:
             ${{ matrix.archive }}.sha256
           if-no-files-found: error
 
+  # Linux release build inside the same digest-pinned Ubuntu image as CI.
+  # ffmpeg comes from that image's archive. The job still publishes the
+  # archive and its sha256 sidecar.
+  build-linux:
+    name: linux-x86_64
+    needs: validate
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Install git, curl, and ffmpeg
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends \
+            ca-certificates curl git ffmpeg jq \
+            pkg-config build-essential cmake ninja-build clang libclang-dev
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0 # master 2026-09-06
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Install cargo-auditable and rust-audit-info
+        run: cargo install --locked cargo-auditable@0.7.7 rust-audit-info@0.5.4
+      - name: Test release source
+        run: cargo test --locked --target x86_64-unknown-linux-gnu
+      - name: Build
+        run: cargo auditable build --release --locked --target x86_64-unknown-linux-gnu
+      - name: Verify embedded dependency list
+        run: |
+          binary="target/x86_64-unknown-linux-gnu/release/vts-extract"
+          rust-audit-info "$binary" > audit-info.json
+          jq -e '.packages | length > 0' audit-info.json > /dev/null
+      - name: Package archive and checksum
+        run: |
+          archive=vts-extract-linux-x86_64.tar.gz
+          tar -C target/x86_64-unknown-linux-gnu/release -czf "$archive" vts-extract
+          sha256sum "$archive" > "$archive.sha256"
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            vts-extract-linux-x86_64.tar.gz
+            vts-extract-linux-x86_64.tar.gz.sha256
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: dist-linux-x86_64
+          path: |
+            vts-extract-linux-x86_64.tar.gz
+            vts-extract-linux-x86_64.tar.gz.sha256
+          if-no-files-found: error
+
   publish:
     name: publish
-    needs: build
-    if: always() && needs.build.result == 'success'
+    needs: [build, build-linux]
+    if: always() && needs.build.result == 'success' && needs.build-linux.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

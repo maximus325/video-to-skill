@@ -7,7 +7,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use vts_extract::compile::{compile, Evidence, ProcedureIr, SourceRef, Step};
-use vts_extract::verify::{record_verification, StepOutcome, VerificationReport};
+use vts_extract::verify::{
+    preview_verification, record_verification, StepOutcome, VerificationReport,
+};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir()
@@ -267,4 +269,20 @@ fn restamping_transitions_between_all_three_states() {
         "Verified by execution",
         ["NOT verified", "Partially verified"],
     );
+}
+
+#[test]
+fn a_preview_reports_the_outcome_without_writing() {
+    let dir = scratch("preview");
+    let package = compiled_package(&dir);
+    let before = fs::read_to_string(package.join("SKILL.md")).unwrap();
+
+    let preview = preview_verification(&package, &passing_report()).unwrap();
+
+    assert!(preview.verified);
+    assert_eq!(
+        fs::read_to_string(package.join("SKILL.md")).unwrap(),
+        before
+    );
+    assert!(!package.join("verification.json").exists());
 }
