@@ -159,7 +159,17 @@ jobs:
             ca-certificates curl git \
             ffmpeg \
             dbus-daemon at-spi2-core xvfb python3-gi gir1.2-gtk-3.0 \
-            pkg-config build-essential cmake ninja-build clang libclang-dev
+            pkg-config build-essential cmake ninja-build clang libclang-dev \
+            python3 python3-pip python3-venv
+      - name: Install the pinned Agent Skills validator
+        # compile_validator.rs requires skills-ref==0.1.1 on CI. The wheel
+        # digest was read from PyPI on 2026-11-30.
+        run: |
+          python3 -m pip download --dest /tmp/skills-ref 'skills-ref==0.1.1'
+          printf '%s\n' 'd35db5bb8de71ae301daf5ca9cb71f8a555e8c6f83a6d40e46a5bc09f8f461b5  skills_ref-0.1.1-py3-none-any.whl' > /tmp/skills-ref/skills-ref.sha256
+          (cd /tmp/skills-ref && sha256sum -c skills-ref.sha256)
+          python3 -m pip install --break-system-packages /tmp/skills-ref/skills_ref-0.1.1-py3-none-any.whl
+          agentskills --version
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0 # master 2026-09-06
         with:

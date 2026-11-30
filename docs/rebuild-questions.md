@@ -93,6 +93,10 @@ worded as neutral file-setup speech. `vts-extract bench` includes that
 file. The library only receives the text as an argument, so the ASR
 benchmark still runs.
 
+## Spoken eval cue stays short
+
+The typed `docker run` in the docker eval fixture keeps the hello-world digest. The spoken cue does not repeat that digest: at 175 words per minute the hex string overlaps the next cue, which fails the macOS quality eval. The spoken line says the pinned image starts the container.
+
 ## macOS Seatbelt is not executed here
 
 The profile is unit-tested as text. This environment is Linux, so

@@ -129,7 +129,7 @@
     },
     {
       "t": 18.5,
-      "text": "Then docker run hello-world@sha256:1e4c05b897a751332ce85c7e9449da2d93514ea2dea6dbb0e2753c9e949b2bfa starts a container from it."
+      "text": "Then the pinned image starts a container from it."
     },
     {
       "t": 26.5,
