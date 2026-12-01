@@ -30,7 +30,7 @@
 #   --no-build      reuse target/release/vts-extract instead of building
 #   --no-chat       build + link, then print the export line instead of
 #                   launching claude (CI, scripts, the test)
-#   --unlink        point the skill back at the npx skills install (or remove
+#   --unlink        point the skill back at ~/.agents/skills (or remove
 #                   the link when there is none) and say where any --force
 #                   backup is; the data dir is left alone
 set -eu
@@ -69,7 +69,7 @@ link="$skills_dir/video-to-skill"
 backup_prefix="$HOME/.claude/video-to-skill.bak-"
 npx_install="$HOME/.agents/skills/video-to-skill"
 
-# --unlink: give ~/.claude/skills/video-to-skill back to `npx skills add`.
+# --unlink: point ~/.claude/skills/video-to-skill at the shared skills dir.
 if [ "$unlink" = 1 ]; then
   if [ -L "$link" ]; then
     rm "$link"
@@ -78,13 +78,13 @@ if [ "$unlink" = 1 ]; then
     die "$link is a real directory, not a dev link; nothing to restore"
   fi
   if [ -d "$npx_install" ]; then
-    # The same relative link `npx skills add` creates.
+    # A relative link from the Claude Code skills dir to the shared dir.
     mkdir -p "$skills_dir"
     ln -s ../../.agents/skills/video-to-skill "$link"
     say "restored $link -> $npx_install"
   else
-    say "no npx skills install at $npx_install; to reinstall it:" \
-        "  npx skills@latest add brenoepics/video-to-skill"
+    say "no shared install at $npx_install; copy the skill bundle there," \
+        "  then re-run --unlink"
   fi
   for backup in "$backup_prefix"*; do
     [ -e "$backup" ] || continue

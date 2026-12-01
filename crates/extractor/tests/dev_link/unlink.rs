@@ -135,7 +135,7 @@ fn unlink_without_an_npx_install_removes_the_link_and_says_how_to_reinstall() {
         "nothing to restore: the link must be gone"
     );
     assert!(
-        stdout(&output).contains("npx skills"),
+        stdout(&output).contains("shared install"),
         "must say how to reinstall:\n{}",
         stdout(&output)
     );

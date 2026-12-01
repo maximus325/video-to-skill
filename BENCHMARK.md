@@ -8,8 +8,8 @@ commits.
 
 | Entry | What it does | What it reports |
 |---|---|---|
-| `asr-45s` | Transcribes ~45 s of macOS `say`-generated speech muxed into an mp4 — exercises demux + voice activity detection + whisper | Wall time and realtime factor (`media_secs / wall_secs`) |
-| `extract-120s` | Full extract pipeline — ingest + asr + frames + timeline — on a 120 s 1280x720@30 ffmpeg `testsrc` video with a sine audio track (no speech: see the VAD caveat below) | End-to-end wall time, realtime factor, and per-stage wall times (ingest, transcribe, frames, timeline) |
+| `asr-45s` | Transcribes ~45 s of macOS `say`-generated speech muxed into an mp4 - exercises demux + voice activity detection + whisper | Wall time and realtime factor (`media_secs / wall_secs`) |
+| `extract-120s` | Full extract pipeline - ingest + asr + frames + timeline - on a 120 s 1280x720@30 ffmpeg `testsrc` video with a sine audio track (no speech: see the VAD caveat below) | End-to-end wall time, realtime factor, and per-stage wall times (ingest, transcribe, frames, timeline) |
 | `frames-batch-5` | Batch frame-at of 5 timestamps on that bundle | Wall time |
 
 Every run also records the machine: chip (macOS: `sysctl -n
@@ -20,19 +20,16 @@ the CPU, and the `vts-extract` version.
 ## Reproduce it yourself
 
 ```bash
-# via the skills installer (prebuilt extractor)
-npx skills@latest add brenoepics/video-to-skill
-
-# or from a clone
+# from a clone of this repository
 cargo build --release --locked
 
 # then
-vts-extract check --fix --yes   # bootstraps ffmpeg, yt-dlp, whisper + VAD weights — checksum-pinned
+vts-extract check --fix --yes   # bootstraps ffmpeg, yt-dlp, whisper + VAD weights - checksum-pinned
 vts-extract bench         # prints the results table
 ```
 
 `vts-extract bench --write-docs <repo-root>` additionally splices the
-generated markdown into this file and the README summary — that is what CI
+generated markdown into this file and the README summary - that is what CI
 runs.
 
 ## Caveats
@@ -40,17 +37,17 @@ runs.
 - The automated results below come from GitHub-hosted macOS runners, which
   are virtual machines. A VM only sees a paravirtual GPU whose Metal lacks
   simdgroup reductions and matrix multiply, and ggml's fallback kernels
-  there run tens of times slower than the CPU — so `vts-extract` detects
+  there run tens of times slower than the CPU - so `vts-extract` detects
   the hypervisor (`sysctl kern.hv_vmm_present`, or an Apple "(Virtual)"
   brand string) and keeps whisper on the **CPU**. The machine line records
   which device a run used. Local Apple Silicon with real Metal is
   substantially faster than anything in the table.
 - Local reference (M5, Metal): 12 minutes of 4K video transcribed in 9.9 s.
-  That is a one-off local measurement kept as an anecdote — it is **not**
+  That is a one-off local measurement kept as an anecdote - it is **not**
   part of the automated suite.
 - The inputs are synthetic (`say` speech, `testsrc` video) so the suite is
-  hermetic and repeatable. Real-world videos — music, crosstalk, compression
-  artifacts, 4K frames — will land on different absolute numbers; the suite
+  hermetic and repeatable. Real-world videos - music, crosstalk, compression
+  artifacts, 4K frames - will land on different absolute numbers; the suite
   is for tracking relative change.
 - Hosted runners are shared hardware; expect some run-to-run jitter.
 - **Voice activity detection changed what `transcribe` measures.** Since the
@@ -145,13 +142,13 @@ run is an equally valid baseline.
    whose steps are exactly the labelled steps in order, with evidence
    timestamps inside their spans and every verbatim command in
    backticks inside `actions` (so it is also shown on screen and
-   narrated — the `eval` test suite checks all three).
+   narrated - the `eval` test suite checks all three).
 4. `cargo test --test eval` validates the set; `vts-extract eval --only
    <id> --keep <dir>` renders it so you can watch the mp4 and read the
    bundle. Then refresh the baseline.
 
 Caveats: the gold videos are synthetic (bitmap font, flat colours,
-`say` voice), so absolute numbers do not transfer to real screencasts —
+`say` voice), so absolute numbers do not transfer to real screencasts  - 
 the suite tracks relative change. Spelled flags (`-y`, `-m`) are
 narrated literally and rarely survive transcription; that is part of
 what the command metric measures.
@@ -161,9 +158,9 @@ what the command metric measures.
 <!-- bench-results:start -->
 | id | label | wall (s) | realtime | stages |
 | --- | --- | --- | --- | --- |
-| asr-45s | Transcribe ~45s of generated speech | 22.7 | 2.1x | — |
+| asr-45s | Transcribe ~45s of generated speech | 22.7 | 2.1x | - |
 | extract-120s | Full extract of a 120s 720p video | 6.0 | 20.0x | ingest 0.1s · transcribe 0.7s · frames 5.3s · timeline 0.0s |
-| frames-batch-5 | Batch export of 5 frames | 0.2 | — | — |
+| frames-batch-5 | Batch export of 5 frames | 0.2 | - | - |
 
 Machine: Apple M1 (Virtual) · 3 logical cores · macos/aarch64 · whisper on cpu · vts-extract 0.4.0
 

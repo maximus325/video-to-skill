@@ -19,7 +19,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 /// Table name of the universal root (`.agents/skills`) — the convention
-/// the `npx skills` CLI installs into, and our first choice of canonical.
+/// the shared skills directory uses, and our first choice of canonical.
 pub const UNIVERSAL_AGENT: &str = "universal";
 /// Second choice of canonical root, for machines predating the
 /// universal convention.

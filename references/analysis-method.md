@@ -9,8 +9,8 @@ Classify from the first keyframes + speech style, then apply the row:
 
 | Genre | Tell-tale signs | Inspection strategy | Step extraction focus |
 |---|---|---|---|
-| Screencast / CLI | terminal text, editors, monospace | OCR-read every distinct screen state; commands must be verbatim (never credentials — redact those) | exact commands, flags, file paths, outputs as success signals |
-| GUI walkthrough | cursor, menus, dialogs; `cursor_presence` ≥ 0.8 | keyframes at each screen change; read the segment's `cursor` crops (before/after around the pointer) before re-watching around clicks; with `actions`, look where the events say something was done | intent-level steps: "open X pane, enable Y" — never coordinates |
+| Screencast / CLI | terminal text, editors, monospace | OCR-read every distinct screen state; commands must be verbatim (never credentials - redact those) | exact commands, flags, file paths, outputs as success signals |
+| GUI walkthrough | cursor, menus, dialogs; `cursor_presence` ≥ 0.8 | keyframes at each screen change; read the segment's `cursor` crops (before/after around the pointer) before re-watching around clicks; with `actions`, look where the events say something was done | intent-level steps: "open X pane, enable Y" - never coordinates |
 | Slides / talk | static slides, low motion, speech-dense | one keyframe per slide; transcript carries most content | concepts, claims, definitions; slide text confirms terminology |
 | Physical task | hands, objects, camera motion | densest inspection: clip at 2fps around each action described | goal + technique + cautions; flag that execution can't be verified |
 | Mixed | any combination | route per segment, not per video | follow the dominant genre of each segment |
@@ -29,7 +29,7 @@ Context is the scarce resource. Images cost ~1-2k tokens each.
 
 - **≤ 15 min video**: initial pass = every segment keyframe, plus each
   long segment's interior keyframes (`interior_keyframes` in the
-  timeline, one per ~15s — slow screencasts are pre-subdivided, so the
+  timeline, one per ~15s - slow screencasts are pre-subdivided, so the
   deduped set stays small). Re-watch allowance: ~1 extra image per
   segment, spent only where triggered (below).
 - **15-60 min**: rank segments by (a) speech mentioning concrete
@@ -44,22 +44,22 @@ Context is the scarce resource. Images cost ~1-2k tokens each.
 ## Re-watch triggers (spend budget only on these)
 
 Each segment's keyframe (frames/shotNNN.jpg) is already the settled
-result of the change that started the segment — the first second after
-it in which the screen held still — so a command's output or an opened
+result of the change that started the segment - the first second after
+it in which the screen held still - so a command's output or an opened
 dialog is normally in the keyframe itself. Scrolling never starts a
 segment: content that only moved stays in the running segment, so a
 long read-through is one segment whose interior keyframes carry the
 coverage. Before re-watching a long segment, check those interior
-keyframes (frames/shotNNN-kMM.jpg) — the periodic coverage often
+keyframes (frames/shotNNN-kMM.jpg) - the periodic coverage often
 already shows the state change that used to require hand-exporting
 frames.
 
 1. Speech describes an action ("now click...", "then run...") but
    neither the segment keyframe nor any interior keyframe shows its
    result.
-2. Motion-density spike relative to the video's median — something
+2. Motion-density spike relative to the video's median - something
    happened between keyframes.
-3. On-screen text is present but unreadable at keyframe resolution —
+3. On-screen text is present but unreadable at keyframe resolution  - 
    read the segment's `changed_region` crop first
    (frames/shotNNN-changed.jpg, referenced with its pixel rectangle in
    `timeline.json`): it is the part of the screen that changed since
@@ -74,7 +74,7 @@ frames.
 
 In a segment with a pointer, the `cursor` field holds two native crops
 around where the pointer was just before the change that started the
-segment: `before` (frames/shotNNN-cursor-before.jpg, the moment before —
+segment: `before` (frames/shotNNN-cursor-before.jpg, the moment before  - 
 what was about to be clicked) and `after` (frames/shotNNN-cursor-after.jpg,
 the settled result at the same spot), with the pointer's pixel position
 and the crops' rectangles. Read them before re-watching around a click:
@@ -101,7 +101,7 @@ frame, origin top-left), `confidence`, and the model that produced it
   read the segment's `cursor` crops, then name the control from the
   pixels. Steps stay intent-level ("click **Save**", "enable *Wrap
   lines*"); a point or pixel count from an event never appears in a
-  step, a script or a success criterion — a skill that says "click at
+  step, a script or a success criterion - a skill that says "click at
   (0.41, 0.22)" breaks on the next window size.
 - **Confidence is per type, not per event.** The models give no score,
   so `confidence` is the published detection F1 of that type: scroll
@@ -142,7 +142,7 @@ A URL download records what the platform already knew, under
 - **Chapters** (`chapters`: start, end, title) are the creator's own
   section boundaries. Treat them as step candidates to confirm against
   the frames, and as the unit of work for long videos.
-- **Skips** (`skips`: start, end, category) are SponsorBlock ranges —
+- **Skips** (`skips`: start, end, category) are SponsorBlock ranges  - 
   sponsor, intro, outro, selfpromo. The media is uncut, so they share
   the timeline with everything else. A segment more than half inside
   such a range carries `skip: <category>`: read nothing from it, derive

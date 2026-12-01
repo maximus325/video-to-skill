@@ -1,12 +1,15 @@
-//! Bubblewrap (`bwrap`) confinement for Linux — the same policy the
-//! seatbelt profile expresses on macOS: no network, writes confined to
-//! the throwaway workspace, credential stores unreadable.
+//! Bubblewrap (`bwrap`) confinement for Linux.
+//!
+//! The same allowlist the seatbelt profile expresses on macOS: no
+//! network, and the only writable trees are the work directory and a
+//! private temporary directory. Operating-system directories needed to
+//! start a program are mounted read-only. The user's home directory is
+//! not mounted, so it is not visible.
 //!
 //! Pure argv construction so the policy is unit-tested without `bwrap`
-//! installed. `bwrap` applies mounts in argv order, so the read-only
-//! root comes first, the home tmpfs blanks the credential stores next,
-//! and the workspace bind is last so it survives a workspace that lives
-//! under `$HOME`.
+//! installed. Mounts are applied in argv order, so a work directory that
+//! lives under a read-only system root is bound afterwards and stays
+//! writable.
 
 use std::path::Path;
 
@@ -20,13 +23,14 @@ pub fn bwrap_args(c: &Confinement, command: &[String]) -> Result<Vec<String>> {
     if command.is_empty() {
         bail!("no command given to run under the sandbox");
     }
-    for (label, path) in [
-        ("workspace", c.workspace),
-        ("home", c.home),
-        ("temp dir", c.tmp),
-    ] {
+    for (label, path) in [("workspace", c.workspace), ("temp dir", c.tmp)] {
         if !path.is_absolute() {
             bail!("{label} must be an absolute path, got {}", path.display());
+        }
+    }
+    for path in c.system_reads {
+        if !path.is_absolute() {
+            bail!("system read path must be absolute, got {}", path.display());
         }
     }
     let text = |p: &Path| -> Result<String> {
@@ -35,52 +39,101 @@ pub fn bwrap_args(c: &Confinement, command: &[String]) -> Result<Vec<String>> {
             .ok_or_else(|| anyhow::anyhow!("path is not valid UTF-8: {}", p.display()))
     };
 
-    let (workspace, home, tmp) = (text(c.workspace)?, text(c.home)?, text(c.tmp)?);
-    let flat: Vec<&str> = vec![
-        // no network namespace at all: nothing read in here can leave
-        "--unshare-net",
-        "--unshare-ipc",
-        "--unshare-uts",
-        "--die-with-parent",
-        "--new-session",
-        // everything readable, nothing writable …
-        "--ro-bind",
-        "/",
-        "/",
-        "--dev",
-        "/dev",
-        "--proc",
-        "/proc",
-        // … the home dir blanked so credential stores simply are not there …
-        "--tmpfs",
-        &home,
-        // … and the two writable trees restored on top.
-        "--bind",
-        &tmp,
-        &tmp,
-        "--bind",
-        &workspace,
-        &workspace,
-        "--chdir",
-        &workspace,
-        "--",
+    let workspace = text(c.workspace)?;
+    let tmp = text(c.tmp)?;
+    let mut args = vec![
+        "--unshare-net".to_string(),
+        "--unshare-ipc".to_string(),
+        "--unshare-uts".to_string(),
+        "--die-with-parent".to_string(),
+        "--new-session".to_string(),
+        "--clearenv".to_string(),
     ];
-    let mut args: Vec<String> = flat.into_iter().map(ToOwned::to_owned).collect();
+    for (name, value) in minimal_env(&workspace, &tmp) {
+        args.push("--setenv".to_string());
+        args.push(name);
+        args.push(value);
+    }
+    for path in c.system_reads {
+        let rendered = text(path)?;
+        args.push("--ro-bind".to_string());
+        args.push(rendered.clone());
+        args.push(rendered);
+    }
+    // A merged /usr keeps /bin and /lib as symlinks. The read-only bind
+    // follows them to /usr, so recreate the links or /bin/sh is missing.
+    for (link, target) in merged_usr_links() {
+        args.push("--symlink".to_string());
+        args.push(target);
+        args.push(link);
+    }
+    args.extend(
+        ["--dev", "/dev", "--proc", "/proc", "--bind"]
+            .into_iter()
+            .map(ToOwned::to_owned),
+    );
+    args.push(tmp.clone());
+    args.push(tmp);
+    args.push("--bind".to_string());
+    args.push(workspace.clone());
+    args.push(workspace.clone());
+    args.push("--chdir".to_string());
+    args.push(workspace);
+    args.push("--".to_string());
     args.extend(command.iter().cloned());
     Ok(args)
 }
 
+fn merged_usr_links() -> Vec<(String, String)> {
+    let mut links = Vec::new();
+    for name in ["/bin", "/sbin", "/lib", "/lib64"] {
+        let path = Path::new(name);
+        if path.is_symlink() {
+            if let Ok(target) = path.read_link() {
+                links.push((name.to_string(), target.to_string_lossy().into_owned()));
+            }
+        }
+    }
+    links
+}
+
+fn minimal_env(workspace: &str, tmp: &str) -> Vec<(String, String)> {
+    let mut path = String::new();
+    for dir in [
+        "/usr/bin",
+        "/bin",
+        "/usr/sbin",
+        "/sbin",
+        "/usr/local/bin",
+        "/opt/homebrew/bin",
+    ] {
+        if Path::new(dir).is_dir() {
+            if !path.is_empty() {
+                path.push(':');
+            }
+            path.push_str(dir);
+        }
+    }
+    vec![
+        ("PATH".to_string(), path),
+        ("HOME".to_string(), workspace.to_string()),
+        ("TMPDIR".to_string(), tmp.to_string()),
+        ("LANG".to_string(), "C.UTF-8".to_string()),
+        ("LC_ALL".to_string(), "C.UTF-8".to_string()),
+    ]
+}
+
 #[cfg(test)]
-#[cfg(unix)] // the fixtures below are Unix absolute paths
+#[cfg(unix)]
 mod tests {
     use super::*;
 
     fn args() -> Vec<String> {
         bwrap_args(
             &Confinement {
-                workspace: Path::new("/home/u/ws"),
-                home: Path::new("/home/u"),
-                tmp: Path::new("/tmp"),
+                workspace: Path::new("/tmp/ws"),
+                tmp: Path::new("/tmp/vts-private"),
+                system_reads: &[Path::new("/usr"), Path::new("/lib")],
             },
             &["sh".to_string(), "-c".to_string(), "echo hi".to_string()],
         )
@@ -92,37 +145,40 @@ mod tests {
     }
 
     #[test]
-    fn network_is_unshared() {
-        assert!(args().contains(&"--unshare-net".to_string()));
+    fn network_is_unshared_and_the_environment_is_replaced() {
+        let a = args();
+        assert!(a.contains(&"--unshare-net".to_string()));
+        assert!(a.contains(&"--clearenv".to_string()));
+        let home = index_of(&a, "HOME");
+        assert_eq!(a[home - 1], "--setenv");
+        assert_eq!(a[home + 1], "/tmp/ws");
     }
 
     #[test]
-    fn root_is_read_only_and_workspace_is_writable() {
+    fn system_roots_are_read_only_and_the_work_trees_are_writable() {
         let a = args();
         let ro = index_of(&a, "--ro-bind");
-        assert_eq!(a[ro + 1], "/");
-        assert_eq!(a[ro + 2], "/");
-        // the workspace is bound read-write
-        let binds: Vec<_> = a
+        assert_eq!(a[ro + 1], "/usr");
+        assert_eq!(a[ro + 2], "/usr");
+        assert!(!a.windows(3).any(|w| w[0] == "--ro-bind" && w[1] == "/"));
+        assert!(a.windows(3).any(|w| w == ["--bind", "/tmp/ws", "/tmp/ws"]));
+        assert!(a
             .windows(3)
-            .filter(|w| w[0] == "--bind")
-            .map(|w| w[1].clone())
-            .collect();
-        assert!(binds.contains(&"/home/u/ws".to_string()));
+            .any(|w| w == ["--bind", "/tmp/vts-private", "/tmp/vts-private"]));
     }
 
     #[test]
-    fn home_is_blanked_before_the_workspace_is_restored() {
-        // a workspace under $HOME must survive the tmpfs that hides
-        // the credential stores — order is the whole trick here
+    fn the_workspace_bind_follows_the_read_only_roots() {
         let a = args();
-        let tmpfs = index_of(&a, "--tmpfs");
-        assert_eq!(a[tmpfs + 1], "/home/u");
+        let ro = index_of(&a, "--ro-bind");
         let ws = a
             .windows(2)
-            .position(|w| w[0] == "--bind" && w[1] == "/home/u/ws")
+            .position(|w| w[0] == "--bind" && w[1] == "/tmp/ws")
             .expect("workspace bind");
-        assert!(ws > tmpfs, "workspace bind must come after the home tmpfs");
+        assert!(
+            ws > ro,
+            "workspace bind must come after the read-only roots"
+        );
     }
 
     #[test]
@@ -136,9 +192,9 @@ mod tests {
     fn an_empty_command_is_refused() {
         let err = bwrap_args(
             &Confinement {
-                workspace: Path::new("/home/u/ws"),
-                home: Path::new("/home/u"),
-                tmp: Path::new("/tmp"),
+                workspace: Path::new("/tmp/ws"),
+                tmp: Path::new("/tmp/vts-private"),
+                system_reads: &[],
             },
             &[],
         )
@@ -151,8 +207,8 @@ mod tests {
         let err = bwrap_args(
             &Confinement {
                 workspace: Path::new("ws"),
-                home: Path::new("/home/u"),
                 tmp: Path::new("/tmp"),
+                system_reads: &[],
             },
             &["sh".to_string()],
         )

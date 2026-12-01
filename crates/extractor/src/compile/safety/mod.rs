@@ -21,7 +21,8 @@ use std::borrow::Cow;
 use anyhow::{bail, Result};
 
 use super::ProcedureIr;
-use patterns::{truncate, Patterns};
+pub use patterns::find_piped_retrieval;
+use patterns::Patterns;
 
 /// What a field becomes in the installed package, which decides how a
 /// hit in it is treated. Secrets are refused in every scope.
@@ -84,18 +85,25 @@ pub(super) fn check(ir: &ProcedureIr) -> Result<()> {
         }
     }
     for field in fields.iter().filter(|f| f.scope == Scope::Executable) {
-        if let Some(found) = patterns.fetch_exec.find(field.text) {
+        if let Some(snippet) = find_piped_retrieval(field.text) {
             bail!(
-                "{}: {} pipes a download straight into an interpreter ('{}') — never \
-                 ship fetch-and-execute; encode it as a manual step with explicit \
+                "{}: {} pipes a download straight into an interpreter ('{snippet}') — never \
+                 ship that shape; encode it as a manual step with explicit \
                  caveats about what is fetched and why, instead of an executable script",
                 field.location,
-                field.name,
-                truncate(found.as_str())
+                field.name
             );
         }
     }
     Ok(())
+}
+
+/// Class and short snippet when `text` addresses an agent.
+///
+/// Exposed so the dev-only test tree can exercise the detector without
+/// copying its cases into the installed skill.
+pub fn find_agent_address(text: &str) -> Result<Option<(&'static str, String)>> {
+    Ok(Patterns::new()?.injection.find(text))
 }
 
 /// The IR with one `gaps` entry per quoted field that carries text

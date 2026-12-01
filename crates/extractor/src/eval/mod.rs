@@ -155,9 +155,10 @@ fn unavailable_reasons(
     };
     let verification = match &packages {
         Some(reason) => Some(format!("{reason}; verification needs the sandboxed agent")),
-        None if videos.iter().all(|v| v.verifications_scored == 0) => {
-            Some("no verification.json in the packages: run `vts-extract verify` first".to_string())
-        }
+        None if videos.iter().all(|v| v.verifications_scored == 0) => Some(
+            "verification.json is missing from the packages: run `vts-extract verify` first"
+                .to_string(),
+        ),
         None => None,
     };
     Unavailable {

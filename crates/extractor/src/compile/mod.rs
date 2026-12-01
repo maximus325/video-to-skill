@@ -10,6 +10,8 @@ pub mod graph;
 mod output;
 pub mod repairs;
 mod safety;
+
+pub use safety::{find_agent_address, find_piped_retrieval};
 mod validate;
 
 use std::fs;

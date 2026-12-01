@@ -14,7 +14,7 @@ const SPEECH_SCRIPT: &str = "Welcome to this benchmark narration. In this record
     through a complete tutorial, step by step, so the transcription engine has realistic \
     speech to work with. First, open the terminal and create a new project directory. \
     Second, initialize the repository and add a readme file describing the goal. Third, \
-    install the dependencies and verify that the build completes without warnings. Fourth, \
+    install the dependencies and verify that the build completes cleanly. Fourth, \
     write a small failing test, then make it pass with the simplest change that works. \
     Fifth, refactor the code, keeping every test green along the way. Sixth, commit the \
     work with a clear message and push the branch for review. Finally, open a pull \

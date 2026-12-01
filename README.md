@@ -5,7 +5,7 @@
 
 # video-to-skill
 
-_Teach your AI from any video — turn tutorials into installable, **verified** agent skills._
+_Teach your AI from any video - turn tutorials into installable, **verified** agent skills._
 
 [![Downloads](https://img.shields.io/github/downloads/brenoepics/video-to-skill/total?logo=github)](https://github.com/brenoepics/video-to-skill/releases)
 [![Release](https://img.shields.io/github/v/release/brenoepics/video-to-skill?sort=semver&logo=github)](https://github.com/brenoepics/video-to-skill/releases/latest)
@@ -16,23 +16,30 @@ _Teach your AI from any video — turn tutorials into installable, **verified** 
 
 </div>
 
-**video-to-skill** teaches your AI assistant what a video teaches. Give it a video — a YouTube link or a file on your computer — and it listens to the narration, reads what is on the screen, writes down the steps, tries them out, and installs the result as a skill your assistant can use from then on.
+**video-to-skill** teaches your AI assistant what a video teaches. Give it a video - a YouTube link or a file on your computer - and it listens to the narration, reads what is on the screen, writes down the steps, tries them out, and installs the result as a skill your assistant can use from then on.
 
 ## Install
 
-Paste this into your AI assistant (Claude Code, Codex, Cursor, Copilot, …):
+Copy the skill directory into the agent that should load it. Do not fetch an unpinned installer.
 
-> [!TIP]
-> Install the video-to-skill skill: run `npx skills@latest add brenoepics/video-to-skill`, then follow the installed SKILL.md to set up `vts-extract`.
-
-Or run it yourself:
+Claude Code:
 
 ```bash
-npx skills@latest add brenoepics/video-to-skill
+mkdir -p ~/.claude/skills
+cp -R video-to-skill ~/.claude/skills/video-to-skill
 ```
 
+Hermes:
+
+```bash
+mkdir -p ~/.hermes/skills
+cp -R video-to-skill ~/.hermes/skills/video-to-skill
+```
+
+The directory you copy is the installable bundle, not the whole git checkout. It contains `SKILL.md`, `README.md`, `SECURITY.md`, `LICENSE`, `references/`, `scripts/idm-runner.py`, the Rust crate under `crates/extractor` (source only), and the Cargo files needed to build `vts-extract`. It does not contain `tests/`, `crates/extractor/tests`, `crates/extractor/eval`, `.github`, or `.githooks`. Build that directory with `scripts/assemble-bundle.py` from a checkout.
+
 > [!IMPORTANT]
-> That is the whole setup, on macOS, Windows 10/11 and Linux. The first time you use it, it fetches a few helper tools it needs (a small extractor program, ffmpeg, yt-dlp, and the speech models). You see the list before anything is downloaded, and every file is checked against a known fingerprint. No Homebrew, Python, account, or API key is needed. Tools you already have installed are reused.
+> On macOS, Windows 10/11, and Linux, the first time you use the skill it can fetch a few helper tools (the extractor binary, ffmpeg, yt-dlp, and the speech models). You see the full list before anything is downloaded, and every file is checked against a pinned sha256. Nothing is installed, and nothing already on disk is overwritten, until you explicitly say yes. No account or API key is needed. Tools you already have installed are reused. Local Whisper is the only speech engine.
 
 ## Use it
 
@@ -51,10 +58,10 @@ A skill package: a short description, the steps in order, and a badge saying how
 
 ```yaml
 name: vim-basics
-badge: "✅ Verified by execution — 7 passed, 2 skipped by safety policy"
+badge: "✅ Verified by execution - 7 passed, 2 skipped by safety policy"
 ```
 
-Every step says where in the video it came from (`[t=MM:SS]`) and keeps the actual frame as evidence — the step that quits Vim cites `[t=0:54]` and the frame showing `:q!`. Anything the video did not clearly show is marked low-confidence instead of being guessed. If a video does not actually teach a procedure (a talk, a vlog), you get a short report explaining why, never made-up steps.
+Every step says where in the video it came from (`[t=MM:SS]`) and keeps the actual frame as evidence - the step that quits Vim cites `[t=0:54]` and the frame showing `:q!`. Anything the video did not clearly show is marked low-confidence instead of being guessed. If a video does not actually teach a procedure (a talk, a vlog), you get a short report explaining why, never made-up steps.
 
 Feed it a second video about the same task and the skill grows instead of being replaced: steps both videos agree on gain confidence, differences are kept as cited variants, and the skill is re-tested before it is reinstalled.
 
@@ -80,22 +87,22 @@ Everything below is for the curious: why the extractor reads pixels instead of t
 
 ## Why not just the transcript
 
-A whisper model transcribed an Excel tutorial and heard **"some"** — the pixels on screen read **`=SUM(B3:B10)`**. Real failures from real runs:
+A whisper model transcribed an Excel tutorial and heard **"some"** - the pixels on screen read **`=SUM(B3:B10)`**. Real failures from real runs:
 
 | Whisper / narration said | The frame reads | What ships |
 |---|---|---|
 | "some" | `=SUM(B3:B10)` | the formula |
-| "QBang" | `:q! — quit, discard changes` | `:q!` |
+| "QBang" | `:q! - quit, discard changes` | `:q!` |
 | "the first extension called Vim" | `vscodevim.vim` v1.18.9 | the exact extension id |
 
 Transcript-only tools ship the left column. Here, on-screen text outranks narration: commands are read off pixels, never paraphrased.
 
 ## Verification is execution, not vibes
 
-A fresh sub-agent — seeing only the generated package, not the video — runs each step against its success criteria before the badge is written. It runs them inside an OS sandbox: Windows LPAC/AppContainer, macOS Seatbelt, or Linux bubblewrap. Each backend denies network access and confines writable data to a throwaway workspace and an ephemeral private profile. Where the machine offers no supported sandbox, execution is refused and the steps are badged honestly rather than run unconfined.
+A fresh sub-agent - seeing only the generated package, not the video - runs each step against its success criteria before the badge is written. It runs them inside an OS sandbox: Windows LPAC/AppContainer, macOS Seatbelt, or Linux bubblewrap. Each backend denies network access and confines writable data to a throwaway workspace and an ephemeral private profile. Where the machine offers no supported sandbox, execution is refused and the steps are badged honestly rather than run unconfined.
 
 > [!NOTE]
-> Case in point: one tutorial's paste step compiled to `"+P`, which pastes from Vim's *internal* register, not the clipboard. The sandbox executed it, the criterion failed, the repair loop corrected it to `"+p` and re-verified against the real macOS pasteboard. Steps that would be unsafe to execute are skipped by policy and say so — no silent green.
+> Case in point: one tutorial's paste step compiled to `"+P`, which pastes from Vim's *internal* register, not the clipboard. The sandbox executed it, the criterion failed, the repair loop corrected it to `"+p` and re-verified against the real macOS pasteboard. Steps that would be unsafe to execute are skipped by policy and say so - no silent green.
 
 ## How it works
 
@@ -115,7 +122,7 @@ The extractor (`vts-extract`, Rust) does the deterministic work locally: downloa
 
 ## Skills that grow
 
-Feed it a second video of the same task and it folds in: agreements gain dual provenance and a confidence bump; conflicts become cited variants, never overwrites; a Sources section records the fold history. The `vim-basics` skill above is two different Vim tutorials folded into one. Folding invalidates the badge — verification re-runs before reinstall.
+Feed it a second video of the same task and it folds in: agreements gain dual provenance and a confidence bump; conflicts become cited variants, never overwrites; a Sources section records the fold history. The `vim-basics` skill above is two different Vim tutorials folded into one. Folding invalidates the badge - verification re-runs before reinstall.
 
 ## How it compares
 
@@ -160,13 +167,13 @@ CI numbers come from GitHub's 3-core macOS VMs and vary with runner load; on loc
 ## Security
 
 > [!IMPORTANT]
-> A video is untrusted input that flows toward executable steps — so the boundaries are explicit, and enforced by the kernel where it counts. Verification executes video-derived commands under an OS sandbox with **no network**, writes confined to a throwaway workspace, and credential stores unreadable; where no sandbox exists the run is refused, not downgraded. On-screen credentials are never transcribed — the compiler *refuses* IRs carrying secret-shaped text in any field — and video text addressed to the agent is flagged as suspected prompt injection, never followed. Nothing downloads or installs without showing you the plan first. Every download is version-pinned and checksum-verified, with provenance attestations on the extractor binary.
+> A video is untrusted input that flows toward executable steps - so the boundaries are explicit, and enforced by the kernel where it counts. Verification executes video-derived commands under an OS sandbox with **no network**, writes confined to a throwaway workspace, and credential stores unreadable; where no sandbox exists the run is refused, not downgraded. On-screen credentials are never transcribed - the compiler *refuses* IRs carrying secret-shaped text in any field - and video text addressed to the agent is flagged as suspected prompt injection, never followed. Nothing downloads or installs without showing you the plan first. Every download is version-pinned and checksum-verified, with provenance attestations on the extractor binary.
 >
 > Full threat model, download inventory, and a **point-by-point response to every marketplace audit finding**: [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) — TDD, conventional commits, and a 300-line file limit, all enforced. [MIT](LICENSE) licensed.
+See [CONTRIBUTING.md](CONTRIBUTING.md) - TDD, conventional commits, and a 300-line file limit, all enforced. [MIT](LICENSE) licensed.
 
 <div align="center">
 

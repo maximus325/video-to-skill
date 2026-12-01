@@ -1,5 +1,6 @@
 # Rust
 /target/
+/dist/
 /.target-windows-sandbox*/
 
 # Extraction bundles (large media artifacts, never committed)
@@ -9,7 +10,7 @@ extraction/
 *.webm
 *.mov
 
-# Node (npx skills cache artifacts)
+# Node (package-manager cache artifacts)
 node_modules/
 
 # OS

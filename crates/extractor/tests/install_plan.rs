@@ -82,7 +82,7 @@ fn every_other_detected_root_gets_a_relative_link_to_the_canonical_package() {
     let claude = &plan.links[0];
     assert_eq!(claude.path, root("claude").join("vim-basics"));
     // Relative to the link's own parent dir, matching the convention
-    // already used by the `npx skills` CLI on disk.
+    // already used by the shared skills directory on disk.
     assert_eq!(
         claude.relative_target,
         Path::new("../../.agents/skills/vim-basics")

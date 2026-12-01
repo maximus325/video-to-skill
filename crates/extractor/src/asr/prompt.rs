@@ -1,24 +1,28 @@
-//! The glossary whisper's decoder is primed with: what the media is called
-//! and, later, the words seen on screen. Whisper reads the prompt as the
-//! transcript so far, so it picks up spellings and names from it.
+//! The initial-context hint for the local speech recognizer.
+//!
+//! Whisper reads this text as the transcript so far, so a short hint
+//! carrying the media title (and, later, words seen on screen) helps it
+//! spell names. This builds that recognizer hint. It is not an agent
+//! instruction, and it is not shown to the user.
 
-/// Whisper's prompt holds at most 224 tokens, and `n_max_text_ctx` in
-/// `whisper.rs` keeps 64 of context; at GPT-2 BPE's ~4 characters per
-/// English token this is ~40, so the glossary survives whole.
-pub const MAX_PROMPT_CHARS: usize = 160;
+/// The recognizer keeps a small initial-context window. 224 tokens is
+/// the model limit, and `n_max_text_ctx` in `whisper.rs` keeps 64 of
+/// context; at GPT-2 BPE's ~4 characters per English token this is ~40,
+/// so the hint survives whole.
+pub const MAX_ASR_HINT_CHARS: usize = 160;
 
-/// The prompt for media called `title`, followed by `terms` worth
-/// spelling right (none yet; on-screen text is to come): tidied of
-/// control characters and stray whitespace, cut between words under
-/// `MAX_PROMPT_CHARS`, and punctuated as the transcript should be.
-/// `None` when there is nothing to say.
+/// The recognizer hint for media called `title`, followed by `terms`
+/// worth spelling right (none yet; on-screen text is to come). Control
+/// characters and stray whitespace are removed, the hint is cut between
+/// words under [`MAX_ASR_HINT_CHARS`], and it is punctuated the way the
+/// transcript should be. `None` when there is nothing to say.
 #[must_use]
-pub fn glossary(title: Option<&str>, terms: &[&str]) -> Option<String> {
-    let mut prompt = String::new();
+pub fn asr_hint(title: Option<&str>, terms: &[&str]) -> Option<String> {
+    let mut hint = String::new();
     if let Some(title) = title.map(clean).filter(|t| !t.is_empty()) {
-        prompt.push_str(&title);
+        hint.push_str(&title);
         if !title.ends_with(['.', '!', '?']) {
-            prompt.push('.');
+            hint.push('.');
         }
     }
     let terms: Vec<String> = terms
@@ -27,16 +31,16 @@ pub fn glossary(title: Option<&str>, terms: &[&str]) -> Option<String> {
         .filter(|t| !t.is_empty())
         .collect();
     if !terms.is_empty() {
-        if !prompt.is_empty() {
-            prompt.push(' ');
+        if !hint.is_empty() {
+            hint.push(' ');
         }
-        prompt.push_str(&terms.join(", "));
-        prompt.push('.');
+        hint.push_str(&terms.join(", "));
+        hint.push('.');
     }
-    if prompt.is_empty() {
+    if hint.is_empty() {
         None
     } else {
-        Some(capped(&prompt))
+        Some(limit_asr_hint(&hint))
     }
 }
 
@@ -50,13 +54,13 @@ fn clean(text: &str) -> String {
     printable.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `prompt` cut to `MAX_PROMPT_CHARS` with its closing period, at the
-/// last space before the cap when there is one.
-fn capped(prompt: &str) -> String {
-    if prompt.chars().count() <= MAX_PROMPT_CHARS {
-        return prompt.to_string();
+/// Cut `hint` to [`MAX_ASR_HINT_CHARS`] on a word boundary, keeping the
+/// closing period the recognizer expects.
+fn limit_asr_hint(hint: &str) -> String {
+    if hint.chars().count() <= MAX_ASR_HINT_CHARS {
+        return hint.to_string();
     }
-    let head: String = prompt.chars().take(MAX_PROMPT_CHARS - 1).collect();
+    let head: String = hint.chars().take(MAX_ASR_HINT_CHARS - 1).collect();
     let mut cut = match head.rfind(' ') {
         Some(space) => head[..space].to_string(),
         None => head,
@@ -74,19 +78,19 @@ mod tests {
 
     #[test]
     fn nothing_to_say_is_no_prompt() {
-        assert_eq!(glossary(None, &[]), None);
-        assert_eq!(glossary(Some(""), &[]), None);
-        assert_eq!(glossary(Some(" \n\t "), &["", "  "]), None);
+        assert_eq!(asr_hint(None, &[]), None);
+        assert_eq!(asr_hint(Some(""), &[]), None);
+        assert_eq!(asr_hint(Some(" \n\t "), &["", "  "]), None);
     }
 
     #[test]
     fn the_title_reads_as_a_sentence() {
         assert_eq!(
-            glossary(Some("Learn Mac Terminal Basics"), &[]).as_deref(),
+            asr_hint(Some("Learn Mac Terminal Basics"), &[]).as_deref(),
             Some("Learn Mac Terminal Basics.")
         );
         assert_eq!(
-            glossary(Some("What is Rust?"), &[]).as_deref(),
+            asr_hint(Some("What is Rust?"), &[]).as_deref(),
             Some("What is Rust?"),
             "a title already punctuated keeps its own"
         );
@@ -95,11 +99,11 @@ mod tests {
     #[test]
     fn terms_follow_the_title_as_a_list() {
         assert_eq!(
-            glossary(Some("Bash in 100 Seconds"), &["grep", "awk"]).as_deref(),
+            asr_hint(Some("Bash in 100 Seconds"), &["grep", "awk"]).as_deref(),
             Some("Bash in 100 Seconds. grep, awk.")
         );
         assert_eq!(
-            glossary(None, &["Neovim"]).as_deref(),
+            asr_hint(None, &["Neovim"]).as_deref(),
             Some("Neovim."),
             "terms alone are a prompt too"
         );
@@ -109,7 +113,7 @@ mod tests {
     fn whitespace_and_control_characters_are_tidied() {
         let title = "  Rust\tfor\n\nBeginners\u{0} — Part 2: \"Ownership\"  ";
 
-        let prompt = glossary(Some(title), &[]).unwrap();
+        let prompt = asr_hint(Some(title), &[]).unwrap();
 
         assert_eq!(prompt, "Rust for Beginners — Part 2: \"Ownership\".");
         assert!(!prompt.contains('\u{0}'), "whisper-rs panics on a NUL byte");
@@ -119,10 +123,10 @@ mod tests {
     fn a_long_title_is_cut_at_a_word_boundary_under_the_cap() {
         let title = "Débuter avec Rust ".repeat(40);
 
-        let prompt = glossary(Some(&title), &[]).unwrap();
+        let prompt = asr_hint(Some(&title), &[]).unwrap();
 
         assert!(
-            prompt.chars().count() <= MAX_PROMPT_CHARS,
+            prompt.chars().count() <= MAX_ASR_HINT_CHARS,
             "{} chars: {prompt}",
             prompt.chars().count()
         );
@@ -132,15 +136,15 @@ mod tests {
             title[kept.len()..].starts_with(' '),
             "cut between words: {prompt}"
         );
-        assert!(prompt.chars().count() > MAX_PROMPT_CHARS / 2, "{prompt}");
+        assert!(prompt.chars().count() > MAX_ASR_HINT_CHARS / 2, "{prompt}");
     }
 
     #[test]
     fn a_single_overlong_word_is_cut_hard() {
-        let title = "x".repeat(MAX_PROMPT_CHARS * 2);
+        let title = "x".repeat(MAX_ASR_HINT_CHARS * 2);
 
-        let prompt = glossary(Some(&title), &[]).unwrap();
+        let prompt = asr_hint(Some(&title), &[]).unwrap();
 
-        assert_eq!(prompt.chars().count(), MAX_PROMPT_CHARS);
+        assert_eq!(prompt.chars().count(), MAX_ASR_HINT_CHARS);
     }
 }

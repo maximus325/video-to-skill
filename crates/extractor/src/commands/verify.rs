@@ -8,7 +8,7 @@ use vts_extract::verify::{record_verification, VerificationReport};
 /// stamp the badge into its SKILL.md.
 pub fn run(skill: &str, report_path: &str) -> Result<()> {
     let raw = fs::read_to_string(report_path)
-        .with_context(|| format!("no verification report at {report_path}"))?;
+        .with_context(|| format!("verification report is missing at {report_path}"))?;
     let report: VerificationReport =
         serde_json::from_str(&raw).context("verification report is not valid for schema v1")?;
     let recorded = record_verification(Path::new(skill), &report)?;

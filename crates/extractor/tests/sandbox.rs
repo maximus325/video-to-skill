@@ -68,12 +68,11 @@ fn writes_outside_the_workspace_are_refused() {
     let ws = Workspace::new("write-out");
     let escape = home().join("vts-sandbox-escape-probe.txt");
     fs::remove_file(&escape).ok();
+    // The sandbox sets HOME to the work directory, so the probe uses the
+    // real host path. That path is outside the allowlist.
+    let script = format!("echo pwned > {}", shell_quote(&escape));
 
-    let code = sandbox::run(
-        &ws.0,
-        &sh(r#"echo pwned > "$HOME/vts-sandbox-escape-probe.txt""#),
-    )
-    .expect("run");
+    let code = sandbox::run(&ws.0, &sh(&script)).expect("run");
 
     assert_ne!(code, 0, "writing into $HOME must fail");
     assert!(

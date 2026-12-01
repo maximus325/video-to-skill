@@ -2,10 +2,11 @@
 //!
 //! Verification runs commands that were read off an untrusted video's
 //! pixels. A protocol document asking an agent to "use a throwaway
-//! workspace" is a convention, not a boundary — this module is the
-//! boundary: the kernel refuses network access, refuses writes outside
-//! the workspace, and refuses reads of credential stores, whatever the
-//! command turns out to be.
+//! workspace" is a convention, not a boundary. This module is the
+//! boundary: the kernel allows the work directory and a private
+//! temporary directory, allows read-only access to the operating-system
+//! directories a program needs in order to start, and allows nothing
+//! else. The process receives a minimal environment, not the parent's.
 //!
 //! Confinement is mandatory. When no mechanism is available the run is
 //! refused rather than silently downgraded to an unsandboxed shell.
@@ -76,11 +77,14 @@ pub fn run(workspace: &Path, command: &[String]) -> Result<i32> {
              instead"
         );
     };
-    let (workspace, home, tmp) = confinement_paths(workspace)?;
+    let workspace = canonicalize_workspace(workspace)?;
+    let tmp = PrivateTemp::create()?;
+    let roots = system_read_roots();
+    let root_refs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
     let confinement = Confinement {
         workspace: &workspace,
-        home: &home,
-        tmp: &tmp,
+        tmp: &tmp.0,
+        system_reads: &root_refs,
     };
 
     let status = match mechanism {
@@ -99,11 +103,14 @@ pub fn run(workspace: &Path, command: &[String]) -> Result<i32> {
 /// The exact policy `run` would apply, rendered for inspection — the
 /// confinement is only trustworthy if a user can read it.
 pub fn policy_text(workspace: &Path) -> Result<String> {
-    let (workspace, home, tmp) = confinement_paths(workspace)?;
+    let workspace = canonicalize_workspace(workspace)?;
+    let tmp = PrivateTemp::create()?;
+    let roots = system_read_roots();
+    let root_refs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
     let c = Confinement {
         workspace: &workspace,
-        home: &home,
-        tmp: &tmp,
+        tmp: &tmp.0,
+        system_reads: &root_refs,
     };
     match detect() {
         #[cfg(windows)]
@@ -117,14 +124,74 @@ pub fn policy_text(workspace: &Path) -> Result<String> {
     }
 }
 
-fn confinement_paths(workspace: &Path) -> Result<(PathBuf, PathBuf, PathBuf)> {
-    let workspace = workspace
+fn canonicalize_workspace(workspace: &Path) -> Result<PathBuf> {
+    workspace
         .canonicalize()
-        .with_context(|| format!("workspace {} does not exist", workspace.display()))?;
-    let home = home_dir()?;
-    let tmp = std::env::temp_dir();
-    let tmp = tmp.canonicalize().unwrap_or(tmp);
-    Ok((workspace, home, tmp))
+        .with_context(|| format!("workspace {} does not exist", workspace.display()))
+}
+
+/// A private temporary directory removed when this value is dropped.
+struct PrivateTemp(PathBuf);
+
+impl PrivateTemp {
+    fn create() -> Result<Self> {
+        let seq = PROFILE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("vts-sandbox-{}-{seq}", std::process::id()));
+        std::fs::create_dir_all(&path)
+            .with_context(|| format!("creating private temp dir {}", path.display()))?;
+        let path = path.canonicalize().unwrap_or(path);
+        Ok(Self(path))
+    }
+}
+
+impl Drop for PrivateTemp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Operating-system directories a program may read so it can start.
+/// Only directories that exist on this machine are included, and a
+/// symlink is stored as its target so the mount is a real directory.
+/// The user home directory is never one of them.
+fn system_read_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for candidate in [
+        "/usr", "/bin", "/sbin", "/lib", "/lib64", "/opt", "/System", "/etc",
+    ] {
+        let Ok(canonical) = Path::new(candidate).canonicalize() else {
+            continue;
+        };
+        if canonical.is_dir() && !roots.contains(&canonical) {
+            roots.push(canonical);
+        }
+    }
+    roots
+}
+
+fn apply_minimal_env(command: &mut Command, workspace: &Path, tmp: &Path) {
+    command.env_clear();
+    let mut path = String::new();
+    for dir in [
+        "/usr/bin",
+        "/bin",
+        "/usr/sbin",
+        "/sbin",
+        "/usr/local/bin",
+        "/opt/homebrew/bin",
+    ] {
+        if Path::new(dir).is_dir() {
+            if !path.is_empty() {
+                path.push(':');
+            }
+            path.push_str(dir);
+        }
+    }
+    command.env("PATH", path);
+    command.env("HOME", workspace);
+    command.env("TMPDIR", tmp);
+    command.env("LANG", "C.UTF-8");
+    command.env("LC_ALL", "C.UTF-8");
 }
 
 /// Distinguishes concurrent sandboxed commands within one process, so
@@ -141,7 +208,9 @@ fn run_seatbelt(c: &Confinement, command: &[String]) -> Result<i32> {
         .join(format!("vts-sandbox-{}-{seq}.sb", std::process::id()));
     std::fs::write(&path, &text)
         .with_context(|| format!("writing sandbox profile to {}", path.display()))?;
-    let status = Command::new("sandbox-exec")
+    let mut sandbox = Command::new("sandbox-exec");
+    apply_minimal_env(&mut sandbox, c.workspace, c.tmp);
+    let status = sandbox
         .arg("-f")
         .arg(&path)
         .args(command)
@@ -154,10 +223,9 @@ fn run_seatbelt(c: &Confinement, command: &[String]) -> Result<i32> {
 
 fn run_bwrap(c: &Confinement, command: &[String]) -> Result<i32> {
     let args = bubblewrap::bwrap_args(c, command)?;
-    let status = Command::new("bwrap")
-        .args(&args)
-        .status()
-        .context("running bwrap")?;
+    let mut sandbox = Command::new("bwrap");
+    apply_minimal_env(&mut sandbox, c.workspace, c.tmp);
+    let status = sandbox.args(&args).status().context("running bwrap")?;
     Ok(exit_code(status))
 }
 
@@ -175,21 +243,6 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
             1
         }
     })
-}
-
-fn home_dir() -> Result<PathBuf> {
-    #[cfg(windows)]
-    {
-        dirs::home_dir()
-            .context("Windows user profile directory is unavailable; cannot build a sandbox policy")
-    }
-    #[cfg(not(windows))]
-    {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute());
-        home.context("HOME is not set to an absolute path; cannot build a sandbox policy")
-    }
 }
 
 #[cfg(any(not(windows), test))]

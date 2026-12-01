@@ -129,7 +129,7 @@ fn verified_tool_in_data_dir_is_reported_installed() {
 fn unverified_file_in_data_dir_is_not_counted_present() {
     let bin = scratch("corrupt-bin");
     let data = scratch("corrupt-data");
-    // File exists (e.g. interrupted download) but has no verification marker.
+    // File exists (an interrupted download) but its checksum marker is absent.
     fake_executable(&data.join("tools"), YTDLP_FILE_NAME);
 
     let statuses = probe(&env_with(vec![bin], data));
